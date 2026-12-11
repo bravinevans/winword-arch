@@ -1,10 +1,36 @@
 from PyQt6.QtCore import Qt, QSize, QPoint, pyqtSignal
-from PyQt6.QtGui import QFont, QColor
+from PyQt6.QtGui import QFont, QColor, QFontMetrics
 from PyQt6.QtWidgets import (
-    QWidget, QHBoxLayout, QLabel, QToolButton, QLineEdit,
+    QWidget, QHBoxLayout, QLabel, QToolButton, QLineEdit, QSizePolicy,
     QFrame, QListWidget, QListWidgetItem, QGraphicsDropShadowEffect
 )
 from .icons import fluent_icon
+
+
+class ElidedLabel(QLabel):
+    def __init__(self, text: str, parent=None):
+        super().__init__(parent)
+        self._full_text = text
+        QLabel.setText(self, text)
+
+    def setFullText(self, text: str):
+        self._full_text = text
+        self._update_elision()
+
+    def setText(self, text: str):
+        self._full_text = text
+        self._update_elision()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elision()
+
+    def _update_elision(self):
+        metrics = QFontMetrics(self.font())
+        QLabel.setText(
+            self,
+            metrics.elidedText(self._full_text, Qt.TextElideMode.ElideRight, self.width()),
+        )
 
 
 class OfficeTitleBar(QWidget):
@@ -75,15 +101,21 @@ class OfficeTitleBar(QWidget):
                 b.clicked.connect(callbacks[fn_key])
             hl.addWidget(b)
 
-        self.title_label = QLabel("Document1 - Word")
+        self.title_label = ElidedLabel("Document1 - Word")
         self.title_label.setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: 600; padding-left: 8px;")
+        self.title_label.setMaximumWidth(200)
+        self.title_label.setMinimumWidth(60)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         hl.addWidget(self.title_label)
 
         hl.addStretch(1)
 
         self.search_box = QLineEdit()
         self.search_box.setPlaceholderText("🔍  Search")
-        self.search_box.setFixedSize(360, 26)
+        self.search_box.setMinimumWidth(160)
+        self.search_box.setMaximumWidth(280)
+        self.search_box.setFixedHeight(26)
+        self.search_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.search_box.setStyleSheet("""
             QLineEdit {
                 background-color: #DCE6F4;
@@ -114,30 +146,31 @@ class OfficeTitleBar(QWidget):
             "border-radius: 12px; border: 1px solid #8AB4F8; margin-right: 6px;"
         )
         hl.addWidget(user_badge)
+        self.user_badge = user_badge
 
-        btn_min = QToolButton()
-        btn_min.setText("─")
-        btn_min.setToolTip("Minimize")
-        btn_min.setFixedSize(44, 40)
-        btn_min.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #1E3F72; }")
-        btn_min.clicked.connect(main_window.showMinimized)
-        hl.addWidget(btn_min)
+        self.btn_min = QToolButton()
+        self.btn_min.setText("─")
+        self.btn_min.setToolTip("Minimize")
+        self.btn_min.setFixedSize(46, 40)
+        self.btn_min.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #1E3F72; }")
+        self.btn_min.clicked.connect(main_window.showMinimized)
+        hl.addWidget(self.btn_min)
 
         self.btn_max = QToolButton()
         self.btn_max.setText("□")
         self.btn_max.setToolTip("Maximize / Restore")
-        self.btn_max.setFixedSize(44, 40)
+        self.btn_max.setFixedSize(46, 40)
         self.btn_max.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 13px; } QToolButton:hover { background: #1E3F72; }")
         self.btn_max.clicked.connect(self._toggle_maximize)
         hl.addWidget(self.btn_max)
 
-        btn_close = QToolButton()
-        btn_close.setText("✕")
-        btn_close.setToolTip("Close")
-        btn_close.setFixedSize(46, 40)
-        btn_close.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #E81123; }")
-        btn_close.clicked.connect(main_window.close)
-        hl.addWidget(btn_close)
+        self.btn_close = QToolButton()
+        self.btn_close.setText("✕")
+        self.btn_close.setToolTip("Close")
+        self.btn_close.setFixedSize(46, 40)
+        self.btn_close.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #E81123; }")
+        self.btn_close.clicked.connect(main_window.close)
+        hl.addWidget(self.btn_close)
 
         self.cmd_popup = QListWidget(main_window)
         self.cmd_popup.setFixedWidth(360)

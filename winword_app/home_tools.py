@@ -394,9 +394,8 @@ class AdvancedFindReplaceDialog(QDialog):
         elif kind == "Page" and val.isdigit():
             page_idx = max(1, int(val))
             win = self.window()
-            if hasattr(win, "scroll_area") and hasattr(win, "page_frame"):
-                y = (page_idx - 1) * getattr(win.page_frame, "page_height_px", 1056)
-                win.scroll_area.verticalScrollBar().setValue(y)
+            y = (page_idx - 1) * win.page_frame.page_height_px
+            win.scroll_area.verticalScrollBar().setValue(y)
         elif kind == "Heading" and val:
             self.find_ed.setText(val)
             self._find_next()

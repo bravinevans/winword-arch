@@ -155,7 +155,7 @@ class HorizontalRulerWidget(QWidget):
         self.page_width_px = page_width_px
         self.margin_px = margin_px
         self.zoom = zoom
-        self.setFixedWidth(page_width_px)
+        self.setFixedWidth(int(round(page_width_px * zoom)))
         self.update()
 
     def set_indents_pt(self, first_line_pt: float, left_pt: float, right_pt: float):
@@ -166,7 +166,7 @@ class HorizontalRulerWidget(QWidget):
         self.update()
 
     def _marker_positions(self) -> tuple[int, int, int]:
-        m = min(self.margin_px, self.width() // 3)
+        m = min(int(round(self.margin_px * self.zoom)), self.width() // 3)
         fl_x = int(round(m + self.left_indent_px + self.first_line_px))
         li_x = int(round(m + self.left_indent_px))
         ri_x = int(round(self.width() - m - self.right_indent_px))
@@ -188,7 +188,7 @@ class HorizontalRulerWidget(QWidget):
     def mouseMoveEvent(self, event):
         x = event.position().x()
         y = int(event.position().y())
-        m = min(self.margin_px, self.width() // 3)
+        m = min(int(round(self.margin_px * self.zoom)), self.width() // 3)
 
         if self._dragging is None:
             fl_x, li_x, ri_x = self._marker_positions()
@@ -226,7 +226,7 @@ class HorizontalRulerWidget(QWidget):
         h = self.height()
         painter.fillRect(0, 0, w, h, QColor("#F3F2F1"))
 
-        m = min(self.margin_px, w // 3)
+        m = min(int(round(self.margin_px * self.zoom)), w // 3)
         painter.fillRect(0, 5, m, h - 10, QColor("#D2D0CE"))
         painter.fillRect(m, 5, max(10, w - 2 * m), h - 10, QColor("#FFFFFF"))
         painter.fillRect(w - m, 5, m, h - 10, QColor("#D2D0CE"))
@@ -303,8 +303,8 @@ class VerticalRulerWidget(QWidget):
         painter.fillRect(0, 0, w, h, QColor("#E6E6E6"))
 
         top_offset = 18 - self.scroll_y
-        ph = self.page_height_px
-        my = self.margin_y_px
+        ph = int(round(self.page_height_px * self.zoom))
+        my = int(round(self.margin_y_px * self.zoom))
 
         painter.fillRect(4, top_offset, w - 8, my, QColor("#D2D0CE"))
         painter.fillRect(4, top_offset + my, w - 8, max(20, ph - 2 * my), QColor("#FFFFFF"))

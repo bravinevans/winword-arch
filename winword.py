@@ -4,6 +4,7 @@ from PyQt6.QtGui import QTextOption
 import sys
 import os
 import html
+import re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from winword_app.icons import fluent_icon
 from winword_app.chrome import OfficeTitleBar, MiniSelectionToolbar
@@ -30,12 +31,12 @@ import json
 import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QPoint, QRect, QTimer, QUrl
+from PyQt6.QtCore import Qt, QPoint, QRect, QRectF, QTimer, QUrl, QEvent, QObject
 from PyQt6.QtGui import (
     QAction, QFont, QColor, QTextCharFormat, QTextImageFormat,
     QTextBlockFormat, QTextListFormat, QTextCursor, QTextTableFormat,
     QTextTableCellFormat, QTextLength, QPainter, QPen, QBrush, QKeySequence,
-    QTextDocument, QImage, QDesktopServices
+    QTextDocument, QImage, QPixmap, QDesktopServices, QPageLayout, QPageSize
 )
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -43,7 +44,7 @@ from PyQt6.QtWidgets import (
     QFrame, QTextEdit, QScrollArea, QStatusBar, QSlider, QFileDialog,
     QColorDialog, QInputDialog, QMessageBox, QDialog,
     QGridLayout, QFormLayout, QLineEdit, QCheckBox, QSplitter, QListWidget,
-    QListWidgetItem, QStackedLayout, QStackedWidget
+    QListWidgetItem, QStackedLayout, QStackedWidget, QBoxLayout
 )
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 
@@ -59,6 +60,114 @@ except ImportError:
 AUTOSAVE_DIR = Path.home() / ".local" / "share" / "winword-desktop"
 AUTOSAVE_FILE = AUTOSAVE_DIR / "autosave.json"
 RECENT_FILE = AUTOSAVE_DIR / "recent.json"
+
+
+class FramelessResizeFilter(QObject):
+    EDGE_WIDTH = 6
+
+    def __init__(self, window: QMainWindow):
+        super().__init__(window)
+        self.window = window
+        self._start_pos: QPoint | None = None
+        self._start_geometry: QRect | None = None
+        self._edges = Qt.Edge(0)
+
+    def _edge_at(self, pos: QPoint) -> Qt.Edge:
+        if self.window.isMaximized():
+            return Qt.Edge(0)
+        edges = Qt.Edge(0)
+        if pos.x() <= self.EDGE_WIDTH:
+            edges |= Qt.Edge.LeftEdge
+        elif pos.x() >= self.window.width() - self.EDGE_WIDTH:
+            edges |= Qt.Edge.RightEdge
+        if pos.y() <= self.EDGE_WIDTH:
+            edges |= Qt.Edge.TopEdge
+        elif pos.y() >= self.window.height() - self.EDGE_WIDTH:
+            edges |= Qt.Edge.BottomEdge
+        return edges
+
+    @staticmethod
+    def _cursor_for_edges(edges: Qt.Edge):
+        left = bool(edges & Qt.Edge.LeftEdge)
+        right = bool(edges & Qt.Edge.RightEdge)
+        top = bool(edges & Qt.Edge.TopEdge)
+        bottom = bool(edges & Qt.Edge.BottomEdge)
+        if (left and top) or (right and bottom):
+            return Qt.CursorShape.SizeFDiagCursor
+        if (right and top) or (left and bottom):
+            return Qt.CursorShape.SizeBDiagCursor
+        if left or right:
+            return Qt.CursorShape.SizeHorCursor
+        if top or bottom:
+            return Qt.CursorShape.SizeVerCursor
+        return Qt.CursorShape.ArrowCursor
+
+    def eventFilter(self, watched, event):
+        if not isinstance(watched, QWidget) or watched.window() is not self.window:
+            return False
+        if event.type() not in (
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonDblClick,
+            QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonRelease,
+        ):
+            return False
+
+        pos = watched.mapTo(self.window, event.position().toPoint())
+        global_pos = event.globalPosition().toPoint()
+        if event.type() == QEvent.Type.MouseButtonDblClick:
+            page_pos = self.window.page_frame.mapFromGlobal(global_pos)
+            if self.window.page_frame.rect().contains(page_pos):
+                header_edge = self.window.margin_px // 2 + self.window.header_edit.height()
+                footer_edge = self.window.page_frame.height() - self.window.margin_px // 2 - self.window.footer_edit.height()
+                if page_pos.y() <= header_edge:
+                    self.window.focus_header()
+                    return True
+                if page_pos.y() >= footer_edge:
+                    self.window.focus_footer()
+                    return True
+                if self.window.ribbon.isTabVisible(self.window.header_footer_idx):
+                    self.window._exit_header_footer_mode()
+            return False
+        if event.type() == QEvent.Type.MouseButtonPress:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return False
+            edges = self._edge_at(pos)
+            if not edges:
+                return False
+            handle = self.window.windowHandle()
+            if handle is not None and handle.startSystemResize(edges):
+                return True
+            self._edges = edges
+            self._start_pos = global_pos
+            self._start_geometry = self.window.geometry()
+            return True
+
+        if event.type() == QEvent.Type.MouseMove:
+            if self._start_pos is not None and event.buttons() & Qt.MouseButton.LeftButton:
+                delta = global_pos - self._start_pos
+                geometry = QRect(self._start_geometry)
+                if self._edges & Qt.Edge.LeftEdge:
+                    geometry.setLeft(min(geometry.right() - self.window.minimumWidth() + 1, geometry.left() + delta.x()))
+                if self._edges & Qt.Edge.RightEdge:
+                    geometry.setRight(max(geometry.left() + self.window.minimumWidth() - 1, geometry.right() + delta.x()))
+                if self._edges & Qt.Edge.TopEdge:
+                    geometry.setTop(min(geometry.bottom() - self.window.minimumHeight() + 1, geometry.top() + delta.y()))
+                if self._edges & Qt.Edge.BottomEdge:
+                    geometry.setBottom(max(geometry.top() + self.window.minimumHeight() - 1, geometry.bottom() + delta.y()))
+                self.window.setGeometry(geometry)
+                return True
+            edges = self._edge_at(pos)
+            watched.setCursor(self._cursor_for_edges(edges))
+            return False
+
+        if self._start_pos is not None:
+            self._start_pos = None
+            self._start_geometry = None
+            self._edges = Qt.Edge(0)
+            watched.unsetCursor()
+            return True
+        return False
 
 
 class HorizontalRuler(QWidget):
@@ -142,6 +251,8 @@ class PaginatedPageFrame(QFrame):
         self.page_height_px = page_height_px
         self.page_bg_hex = "#FFFFFF"
         self.border_hex = "#C8C6C4"
+        self.border_style = "None"
+        self.watermark_text = ""
         self.setFixedWidth(page_width_px)
         self.setMinimumHeight(page_height_px)
         self._apply_frame_style()
@@ -171,6 +282,18 @@ class PaginatedPageFrame(QFrame):
         h = self.height()
         ph = max(200, self.page_height_px)
         self._draw_margin_crop_marks(painter, 0, ph)
+        if self.watermark_text:
+            painter.save()
+            painter.setOpacity(0.16)
+            painter.setPen(QColor("#605E5C"))
+            painter.setFont(QFont("Segoe UI", 34, QFont.Weight.Bold))
+            painter.translate(self.width() / 2, min(ph, h) / 2)
+            painter.rotate(-35)
+            painter.drawText(QRect(-self.width(), -30, self.width() * 2, 60), Qt.AlignmentFlag.AlignCenter, self.watermark_text)
+            painter.restore()
+        if self.border_style == "Double Border":
+            painter.setPen(QPen(QColor(self.border_hex), 2))
+            painter.drawRect(8, 8, self.width() - 17, ph - 17)
 
         if h > ph:
             gap_h = 18
@@ -392,6 +515,48 @@ class DocumentEditorPane(QTextEdit):
                     painter.drawRect(hrect)
                 painter.end()
 
+    def keyPressEvent(self, event):
+        window = self.window()
+        if isinstance(window, WinWordMainWindow) and window._track_changes:
+            cursor = self.textCursor()
+            if event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
+                if not cursor.hasSelection():
+                    move = (
+                        QTextCursor.MoveOperation.PreviousCharacter
+                        if event.key() == Qt.Key.Key_Backspace
+                        else QTextCursor.MoveOperation.NextCharacter
+                    )
+                    cursor.movePosition(move, QTextCursor.MoveMode.KeepAnchor)
+                if cursor.hasSelection():
+                    fmt = QTextCharFormat()
+                    fmt.setForeground(QBrush(QColor("#B50E0E")))
+                    fmt.setFontStrikeOut(True)
+                    cursor.mergeCharFormat(fmt)
+                    self.setTextCursor(cursor)
+                event.accept()
+                return
+
+            insertion = event.text()
+            if insertion and not event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.AltModifier
+                | Qt.KeyboardModifier.MetaModifier
+            ):
+                super().keyPressEvent(event)
+                after = self.textCursor().position()
+                start = max(0, after - len(insertion))
+                if after > start:
+                    changed = QTextCursor(self.document())
+                    changed.setPosition(start)
+                    changed.setPosition(after, QTextCursor.MoveMode.KeepAnchor)
+                    fmt = QTextCharFormat()
+                    fmt.setForeground(QBrush(QColor("#B50E0E")))
+                    fmt.setFontUnderline(True)
+                    changed.mergeCharFormat(fmt)
+                    self.setTextCursor(changed)
+                return
+        super().keyPressEvent(event)
+
     def _spell_suggestions(self, word: str) -> list[str]:
         import shutil, subprocess
         if not word or not word.isalpha() or len(word) < 2:
@@ -443,7 +608,7 @@ class DocumentEditorPane(QTextEdit):
         act_paste.triggered.connect(self.paste)
 
         win = self.window()
-        if cur.currentTable() is not None and hasattr(win, "table_insert_row"):
+        if cur.currentTable() is not None:
             self.setTextCursor(cur)
             menu.addSeparator()
             t_menu = menu.addMenu("⊞  Table Actions")
@@ -653,7 +818,7 @@ class BackstagePanel(QWidget):
 
         # Left Word Blue Backstage Rail
         rail = QWidget()
-        rail.setFixedWidth(168)
+        rail.setFixedWidth(200)
         rail.setStyleSheet("background-color: #2B579A;")
         rail_layout = QVBoxLayout(rail)
         rail_layout.setContentsMargins(0, 14, 0, 16)
@@ -715,6 +880,10 @@ class BackstagePanel(QWidget):
         rail_item("Print", page_idx=4)
         rail_item("Export", page_idx=5)
         rail_item("Close", action=self._bs_close_doc)
+        rail_item("Share", action=self._bs_share)
+        rail_divider()
+        rail_item("Account", page_idx=6)
+        rail_item("Options", page_idx=7)
         rail_layout.addStretch()
 
         root.addWidget(rail)
@@ -733,6 +902,8 @@ class BackstagePanel(QWidget):
         self.stack.addWidget(self._build_info_page())
         self.stack.addWidget(self._build_print_page())
         self.stack.addWidget(self._build_export_page())
+        self.stack.addWidget(self._build_account_page())
+        self.stack.addWidget(self._build_options_page())
 
         right_layout.addWidget(self.stack)
         root.addWidget(right_panel, 1)
@@ -741,7 +912,7 @@ class BackstagePanel(QWidget):
 
     def _template_card(self, title: str, subtitle: str, icon_txt: str, callback) -> QPushButton:
         card = QPushButton()
-        card.setFixedSize(148, 186)
+        card.setFixedSize(136, 168)
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         card.setStyleSheet("""
             QPushButton {
@@ -756,7 +927,7 @@ class BackstagePanel(QWidget):
 
         preview = QLabel()
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview.setFixedHeight(106)
+        preview.setFixedHeight(90)
         preview.setStyleSheet("background: #F8F8F8; border: 1px solid #E1DFDD;")
         preview.setPixmap(fluent_icon(icon_txt, "#2B579A", 42).pixmap(42, 42))
         vl.addWidget(preview)
@@ -826,9 +997,12 @@ class BackstagePanel(QWidget):
         cards_row = QHBoxLayout()
         cards_row.setSpacing(14)
         cards_row.addWidget(self._template_card("Blank document", "Standard Letter", "blank_doc", self._bs_new_blank))
+        cards_row.addWidget(self._template_card("Single spaced", "Simple blank page", "blank_doc", lambda: self._bs_template("single")))
         cards_row.addWidget(self._template_card("Sample Spec", "Architecture layout", "spec_doc", self._bs_sample))
-        cards_row.addWidget(self._template_card("Technical Report", "Executive summary", "report_doc", lambda: self._bs_template("report")))
-        cards_row.addWidget(self._template_card("Modern Resume", "Clean CV layout", "resume_doc", lambda: self._bs_template("resume")))
+        cards_row.addWidget(self._template_card("Executive Technical Report", "Executive summary", "report_doc", lambda: self._bs_template("report")))
+        cards_row.addWidget(self._template_card("Modern Chronological Resume", "Clean CV layout", "resume_doc", lambda: self._bs_template("resume")))
+        cards_row.addWidget(self._template_card("APA 7th Research Paper", "Academic paper", "report_doc", lambda: self._bs_template("apa")))
+        cards_row.addWidget(self._template_card("Business Cover Letter", "Professional letter", "report_doc", lambda: self._bs_template("cover_letter")))
         cards_row.addWidget(self._template_card("Meeting Notes", "Agenda & actions", "notes_doc", lambda: self._bs_template("notes")))
         cards_row.addStretch()
         layout.addLayout(cards_row)
@@ -862,9 +1036,12 @@ class BackstagePanel(QWidget):
         grid.setSpacing(14)
         items = [
             ("Blank document", "Empty 8.5 × 11 in page", "blank_doc", self._bs_new_blank),
+            ("Single spaced", "Simple blank page", "blank_doc", lambda: self._bs_template("single")),
             ("Sample Spec", "Multi-section verification doc", "spec_doc", self._bs_sample),
-            ("Technical Report", "Structured engineering report", "report_doc", lambda: self._bs_template("report")),
-            ("Modern Resume", "Curriculum Vitae template", "resume_doc", lambda: self._bs_template("resume")),
+            ("Executive Technical Report", "Structured engineering report", "report_doc", lambda: self._bs_template("report")),
+            ("Modern Chronological Resume", "Curriculum Vitae template", "resume_doc", lambda: self._bs_template("resume")),
+            ("APA 7th Research Paper", "Academic paper structure", "report_doc", lambda: self._bs_template("apa")),
+            ("Business Cover Letter", "Professional letter", "resume_doc", lambda: self._bs_template("cover_letter")),
             ("Meeting Notes", "Agenda & action items", "notes_doc", lambda: self._bs_template("notes")),
         ]
         for idx, (t, s, ico, fn) in enumerate(items):
@@ -938,6 +1115,10 @@ class BackstagePanel(QWidget):
             ("Columns", "1"),
             ("Paper Size", "Letter (8.5 × 11 in)"),
             ("Margins", "Normal (1.0 in)"),
+            ("Size", "Unsaved"),
+            ("Total Editing Time", "0 min"),
+            ("Title", "Document1"),
+            ("Author", "Bravin Evans Kiplagat"),
         ]
         for row, (k, default_v) in enumerate(fields):
             kl = QLabel(k)
@@ -949,22 +1130,87 @@ class BackstagePanel(QWidget):
             self.prop_labels[k] = vl
 
         layout.addWidget(prop_box)
+        info_actions = QHBoxLayout()
+        self.protect_document_btn = QPushButton("Protect Document")
+        self.protect_document_btn.setCheckable(True)
+        self.protect_document_btn.toggled.connect(self._set_document_protected)
+        self.inspect_document_btn = QPushButton("Inspect Document")
+        self.inspect_document_btn.clicked.connect(
+            lambda: DocumentInspectorDialog(
+                self.win.sec_meta, self.win.strip_inspected_data, self
+            ).exec()
+        )
+        info_actions.addWidget(self.protect_document_btn)
+        info_actions.addWidget(self.inspect_document_btn)
+        info_actions.addStretch()
+        layout.addLayout(info_actions)
         layout.addStretch()
         return w
 
+    def _set_document_protected(self, protected: bool):
+        self.win.editor.setReadOnly(
+            protected or self.win.ribbon_mode_cb.currentText() == "Viewing"
+        )
+        self.win.sec_meta.properties["restrict_editing"] = protected
+        self.protect_document_btn.setText("Unprotect Document" if protected else "Protect Document")
+
     def _build_print_page(self) -> QWidget:
         w = QWidget()
-        layout = QVBoxLayout(w)
+        layout = QHBoxLayout(w)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(24)
 
+        settings = QWidget()
+        settings.setFixedWidth(300)
+        settings_layout = QVBoxLayout(settings)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
         hdr = QLabel("Print")
         hdr.setStyleSheet("font-size: 24px; font-weight: 600; color: #252423;")
-        layout.addWidget(hdr)
+        settings_layout.addWidget(hdr)
+        form = QFormLayout()
+        self.print_copies_sb = QSpinBox()
+        self.print_copies_sb.setRange(1, 999)
+        self.print_copies_sb.setValue(1)
+        self.print_orientation_cb = QComboBox()
+        self.print_orientation_cb.addItems(["Portrait", "Landscape"])
+        self.print_paper_cb = QComboBox()
+        self.print_paper_cb.addItems(["Letter", "A4", "Legal"])
+        self.print_margins_cb = QComboBox()
+        self.print_margins_cb.addItems(["Normal", "Narrow", "Wide"])
+        self.print_orientation_cb.setCurrentText(
+            "Landscape" if self.win.page_width_px > self.win.page_height_px else "Portrait"
+        )
+        self.print_paper_cb.setCurrentText(
+            "Legal" if max(self.win.page_width_px, self.win.page_height_px) == 1344 else
+            "A4" if self.win.page_width_px in (794, 1123) else "Letter"
+        )
+        self.print_margins_cb.setCurrentText(
+            "Narrow" if self.win.margin_px == 48 else
+            "Wide" if self.win.margin_px == 144 else "Normal"
+        )
+        form.addRow("Copies:", self.print_copies_sb)
+        form.addRow("Orientation:", self.print_orientation_cb)
+        form.addRow("Paper Size:", self.print_paper_cb)
+        form.addRow("Margins:", self.print_margins_cb)
+        settings_layout.addLayout(form)
+        print_btn = QPushButton("Print")
+        print_btn.clicked.connect(self._bs_print)
+        preview_btn = QPushButton("Print Preview")
+        preview_btn.clicked.connect(self._bs_preview)
+        settings_layout.addWidget(print_btn)
+        settings_layout.addWidget(preview_btn)
+        settings_layout.addStretch()
 
-        layout.addWidget(self._action_tile("Print Document", "Send document to system printer (Ctrl+P)", "print", self._bs_print))
-        layout.addWidget(self._action_tile("Print Preview", "Inspect paginated layout before printing", "find", self._bs_preview))
-        layout.addStretch()
+        self.print_preview_lbl = QLabel()
+        self.print_preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.print_preview_lbl.setMinimumSize(320, 420)
+        self.print_preview_lbl.setStyleSheet("background: #E1DFDD; border: 1px solid #C8C6C4;")
+        layout.addWidget(settings)
+        layout.addWidget(self.print_preview_lbl, 1)
+        self.win.editor.textChanged.connect(self._refresh_print_preview)
+        self.print_orientation_cb.currentTextChanged.connect(self._apply_print_settings)
+        self.print_paper_cb.currentTextChanged.connect(self._apply_print_settings)
+        self.print_margins_cb.currentTextChanged.connect(self._apply_print_settings)
         return w
 
     def _build_export_page(self) -> QWidget:
@@ -978,9 +1224,39 @@ class BackstagePanel(QWidget):
         layout.addWidget(hdr)
 
         layout.addWidget(self._action_tile("Create PDF/XPS Document", "Preserve layout, fonts, headers, and formatting as PDF", "pdf", self._bs_export_pdf))
-        layout.addWidget(self._action_tile("Change File Type", "Save as .docx, .html, or .txt", "save", self._bs_save_as))
+        layout.addWidget(self._action_tile("Save as Word Document (.docx)", "Save the editable Word format", "save", self._bs_save_as))
+        layout.addWidget(self._action_tile("Save as OpenDocument (.odt)", "Convert through LibreOffice when available", "save", lambda: self._export_converted(".odt")))
+        layout.addWidget(self._action_tile("Save as Rich Text (.rtf)", "Export rich text", "save", lambda: self._export_converted(".rtf")))
+        layout.addWidget(self._action_tile("Export Clean HTML (.html)", "Save formatted HTML", "save", lambda: self._export_text(".html")))
+        layout.addWidget(self._action_tile("Export Markdown (.md)", "Save plain Markdown text", "save", lambda: self._export_text(".md")))
         layout.addStretch()
         return w
+
+    def _build_account_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        title = QLabel("Account")
+        title.setStyleSheet("font-size: 24px; font-weight: 600; color: #252423;")
+        layout.addWidget(title)
+        layout.addWidget(QLabel("Microsoft Word desktop profile"))
+        layout.addWidget(QLabel(self.win.sec_meta.properties.get("author", "Author")))
+        layout.addStretch()
+        return page
+
+    def _build_options_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        title = QLabel("Options")
+        title.setStyleSheet("font-size: 24px; font-weight: 600; color: #252423;")
+        layout.addWidget(title)
+        auto_save = QCheckBox("Save recovery information every 15 minutes")
+        auto_save.setChecked(True)
+        auto_save.toggled.connect(
+            self.win.set_auto_save_enabled
+        )
+        layout.addWidget(auto_save)
+        layout.addStretch()
+        return page
 
     def switch_page(self, idx: int):
         self.stack.setCurrentIndex(idx)
@@ -1017,6 +1293,105 @@ class BackstagePanel(QWidget):
         orient = "Landscape" if self.win.page_width_px > self.win.page_height_px else "Portrait"
         self.prop_labels["Paper Size"].setText(f"{'Letter' if is_letter else 'A4'} ({orient})")
         self.prop_labels["Margins"].setText("Narrow (0.5 in)" if self.win.margin_px == 48 else "Normal (1.0 in)")
+        saved_path = Path(self.win.current_file) if self.win.current_file else None
+        size = f"{saved_path.stat().st_size:,} bytes" if saved_path and saved_path.exists() else "Unsaved"
+        minutes = int((datetime.datetime.now() - self.win._started_at).total_seconds() // 60)
+        self.prop_labels["Size"].setText(size)
+        self.prop_labels["Total Editing Time"].setText(f"{minutes} min")
+        self.prop_labels["Title"].setText(self.win.sec_meta.properties.get("title") or "Document1")
+        self.prop_labels["Author"].setText(self.win.sec_meta.properties.get("author") or "Unknown")
+        self._refresh_print_preview()
+
+    def _apply_print_settings(self):
+        sizes = {
+            "Letter": (816, 1056),
+            "A4": (794, 1123),
+            "Legal": (816, 1344),
+        }
+        width, height = sizes[self.print_paper_cb.currentText()]
+        if self.print_orientation_cb.currentText() == "Landscape":
+            width, height = height, width
+        self.win.page_width_px = width
+        self.win.page_height_px = height
+        self.win.margin_px = {
+            "Normal": 96,
+            "Narrow": 48,
+            "Wide": 144,
+        }[self.print_margins_cb.currentText()]
+        self.win.page_setup_state.update({
+            "orientation": self.print_orientation_cb.currentText(),
+            "paper_label": self.print_paper_cb.currentText(),
+        })
+        self.win._sync_page_geometry()
+        self._refresh_print_preview()
+
+    def _refresh_print_preview(self):
+        pixmap = QPixmap(300, 400)
+        pixmap.fill(QColor("#E1DFDD"))
+        painter = QPainter(pixmap)
+        page = QRectF(28, 12, 244, 376)
+        painter.fillRect(page, QColor("#FFFFFF"))
+        painter.setPen(QColor("#C8C6C4"))
+        painter.drawRect(page)
+        scale = min(
+            220 / max(1, self.win.page_width_px),
+            352 / max(1, self.win.page_height_px),
+        )
+        painter.save()
+        painter.translate(page.left() + 12, page.top() + 12)
+        painter.scale(scale, scale)
+        self.win.editor.document().drawContents(
+            painter,
+            QRectF(
+                0,
+                0,
+                self.win.page_width_px - 24,
+                self.win.page_height_px - 24,
+            ),
+        )
+        painter.restore()
+        painter.end()
+        self.print_preview_lbl.setPixmap(pixmap)
+
+    def _export_text(self, extension: str):
+        default = f"Document1{extension}"
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export {extension.upper()}", default
+        )
+        if not path:
+            return
+        if extension == ".html":
+            content = self.win.editor.toHtml()
+        else:
+            lines = self.win.editor.toPlainText().splitlines()
+            content = "\n".join(
+                f"# {line}" if line.strip() and not line.startswith("#") else line
+                for line in lines
+            )
+        Path(path).write_text(content, encoding="utf-8")
+        self.win.status_bar.showMessage(f"Exported: {path}", 3500)
+
+    def _export_converted(self, extension: str):
+        if not self.win.current_file:
+            QMessageBox.information(self, "Export", "Save the document as a Word file first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export {extension.upper()}", f"Document1{extension}"
+        )
+        if not path:
+            return
+        converted = MultiFormatDocumentEngine.convert_via_libreoffice(
+            self.win.current_file, extension
+        )
+        if converted is None:
+            QMessageBox.warning(
+                self,
+                "Export",
+                "LibreOffice is required to export this format.",
+            )
+            return
+        shutil.copy2(converted, path)
+        self.win.status_bar.showMessage(f"Exported: {path}", 3500)
 
     def _open_recent_item(self, item: QListWidgetItem):
         path = item.data(Qt.ItemDataRole.UserRole)
@@ -1068,6 +1443,13 @@ class BackstagePanel(QWidget):
         self.win.close_backstage()
         self.win.export_pdf()
 
+    def _bs_share(self):
+        if not self.win.current_file:
+            QMessageBox.information(self, "Share", "Save the document before sharing it.")
+            return
+        QApplication.clipboard().setText(str(Path(self.win.current_file).resolve()))
+        QMessageBox.information(self, "Share", "The saved document path was copied to the clipboard.")
+
     def _bs_close_doc(self):
         self.win.new_file()
         self.win.close_backstage()
@@ -1076,7 +1458,13 @@ class BackstagePanel(QWidget):
 class WinWordMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+        )
         self.current_file: str | None = None
         self.zoom_percent = 100
         self.zoom_factor = 1.0
@@ -1093,27 +1481,46 @@ class WinWordMainWindow(QMainWindow):
         self.citation_sources: list[dict[str, str]] = []
         self.mail_merge = MailMergeEngine()
         self.sec_meta = DocumentSecurityAndMetadata()
+        self.sec_meta.properties["author"] = "Bravin Evans Kiplagat"
         self._track_changes = False
+        self.clip_dock = None
+        self.nav_dock = None
+        self.comments_dock = None
+        self._split_view_enabled = False
+        self._split_editor: DocumentEditorPane | None = None
+        self._focus_mode = False
+        self._focus_was_maximized = False
+        self._ribbon_collapsed = False
+        self._started_at = datetime.datetime.now()
+        self._mf_cycle = 0
         self.dark_page = False
         self._syncing_columns = False
         self._copied_format: QTextCharFormat | None = None
+        self._copied_block_format: QTextBlockFormat | None = None
+        self._format_painter_armed = False
         self._last_ribbon_idx = 1
         self._is_dirty = False
         self._last_zoom_applied = 100
 
         self.setWindowTitle("Document1 - Word")
-        self.resize(1380, 880)
+        self.setMinimumSize(840, 600)
+        self.resize(1366, 768)
 
         self._apply_global_styles()
         self._build_ui()
-        if not getattr(self, "_ruler_hooked", False):
-            self._ruler_hooked = True
-            self.h_ruler.indentChanged.connect(self._apply_ruler_indents)
-            self.editor.cursorPositionChanged.connect(self._sync_ruler_from_cursor)
+        self._resize_filter = FramelessResizeFilter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self._resize_filter)
+            for child in [self, *self.findChildren(QWidget)]:
+                child.setMouseTracking(True)
+        self.h_ruler.indentChanged.connect(self._apply_ruler_indents)
+        self.editor.cursorPositionChanged.connect(self._sync_ruler_from_cursor)
         self.mini_toolbar = MiniSelectionToolbar(self)
         self.editor.selectionChanged.connect(lambda: self.mini_toolbar.update_for_editor(self.editor))
         self._connect_shortcuts()
         self._setup_autosave()
+        self.office_title_bar.autosave_btn.toggled.connect(self.set_auto_save_enabled)
         self._update_stats()
 
     def _apply_global_styles(self):
@@ -1175,6 +1582,7 @@ class WinWordMainWindow(QMainWindow):
         ed.cursorPositionChanged.connect(self._sync_toolbar_state)
         ed.cursorPositionChanged.connect(self._update_stats)
         ed.selectionChanged.connect(lambda e=ed: self._set_active_editor(e))
+        ed.selectionChanged.connect(self._apply_copied_format_to_selection)
         return ed
 
     def _set_active_editor(self, ed: QTextEdit):
@@ -1186,10 +1594,13 @@ class WinWordMainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.root_stack = QStackedLayout(central)
         self.root_stack.setContentsMargins(0, 0, 0, 0)
+        self.root_stack.setSpacing(0)
+        self.main_layout = self.root_stack
 
         # Page 0: Standard Document Workspace
         self.workspace_widget = QWidget()
         root_layout = QVBoxLayout(self.workspace_widget)
+        self.workspace_layout = root_layout
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
@@ -1204,12 +1615,16 @@ class WinWordMainWindow(QMainWindow):
         )
         self.office_title_bar.commandTriggered.connect(self._handle_titlebar_command)
         self.doc_title_label = self.office_title_bar.title_label
-        root_layout.addWidget(self.office_title_bar)
+        root_layout.insertWidget(0, self.office_title_bar)
 
         # Ribbon tabs (index 0 triggers Backstage overlay)
         self.ribbon = QTabWidget()
-        self.ribbon.setFixedHeight(124)
+        self.ribbon.setFixedHeight(108)
         self.ribbon.tabBar().setStyleSheet("background-color: #2B579A;")
+        self.ribbon.setStyleSheet(
+            "QTabWidget::pane { background: #FFFFFF; border: 0; border-bottom: 1px solid #E1DFDD; }"
+            "QTabBar::tab:first { background: #185ABD; color: #FFFFFF; border-radius: 4px; }"
+        )
 
         self.ribbon.addTab(QWidget(), "File")
         self.ribbon.addTab(self._build_home_tab(), "Home")
@@ -1224,14 +1639,46 @@ class WinWordMainWindow(QMainWindow):
         self.table_tools_tab = self._build_table_tools_tab()
         self.table_tools_idx = self.ribbon.addTab(self.table_tools_tab, "Table Tools")
         self.ribbon.setTabVisible(self.table_tools_idx, False)
+        self.table_design_idx = self.ribbon.addTab(self._build_table_design_tab(), "Table Design")
+        self.table_layout_idx = self.table_tools_idx
+        self.ribbon.setTabText(self.table_layout_idx, "Table Layout")
+        self.header_footer_idx = self.ribbon.addTab(self._build_header_footer_tab(), "Header & Footer")
+        self.ribbon.setTabVisible(self.table_design_idx, False)
+        self.ribbon.setTabVisible(self.header_footer_idx, False)
+        self.ribbon.tabBar().setTabTextColor(self.table_design_idx, QColor("#70AD47"))
+        self.ribbon.tabBar().setTabTextColor(self.table_layout_idx, QColor("#70AD47"))
+        self.ribbon.tabBar().setTabTextColor(self.header_footer_idx, QColor("#70AD47"))
         self.ribbon.setCurrentIndex(1)
         self.ribbon.currentChanged.connect(self._on_ribbon_tab_changed)
+        ribbon_actions = QWidget()
+        actions_layout = QHBoxLayout(ribbon_actions)
+        actions_layout.setContentsMargins(2, 0, 6, 0)
+        actions_layout.setSpacing(4)
+        self.ribbon_comments_btn = QPushButton("Comments")
+        self.ribbon_comments_btn.clicked.connect(self.toggle_comments_dock)
+        self.ribbon_mode_cb = QComboBox()
+        self.ribbon_mode_cb.addItems(["Editing", "Reviewing", "Viewing"])
+        self.ribbon_mode_cb.currentTextChanged.connect(self._set_editing_mode)
+        self.ribbon_share_btn = QPushButton("Share")
+        self.ribbon_share_btn.clicked.connect(self._share_document)
+        self.ribbon_share_btn.setStyleSheet(
+            "QPushButton { background: #185ABD; color: white; border: 0; border-radius: 4px; padding: 5px 12px; }"
+        )
+        self.ribbon_toggle_btn = QToolButton()
+        self.ribbon_toggle_btn.setText("^")
+        self.ribbon_toggle_btn.setToolTip("Collapse or pin the ribbon")
+        self.ribbon_toggle_btn.clicked.connect(self.toggle_ribbon_collapse)
+        actions_layout.addWidget(self.ribbon_comments_btn)
+        actions_layout.addWidget(self.ribbon_mode_cb)
+        actions_layout.addWidget(self.ribbon_share_btn)
+        actions_layout.addWidget(self.ribbon_toggle_btn)
+        self.ribbon.setCornerWidget(ribbon_actions, Qt.Corner.TopRightCorner)
         root_layout.addWidget(self.ribbon)
 
         # Horizontal ruler
         self.h_ruler = HorizontalRulerWidget()
         self.h_ruler.sync_metrics(self.page_width_px, self.margin_px, 1.0)
-        root_layout.addWidget(self.h_ruler)
+        root_layout.addWidget(self.h_ruler, 0, Qt.AlignmentFlag.AlignHCenter)
 
         # Workspace splitter (Navigation pane + Document canvas)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1252,7 +1699,15 @@ class WinWordMainWindow(QMainWindow):
         self.outline_list = QListWidget()
         self.outline_list.setStyleSheet("border: none; background: transparent; font-size: 12px;")
         self.outline_list.itemClicked.connect(self._jump_to_heading)
-        nav_layout.addWidget(self.outline_list)
+        self.nav_pages_list = QListWidget()
+        self.nav_pages_list.itemClicked.connect(self._jump_to_page_item)
+        self.nav_results_list = QListWidget()
+        self.nav_results_list.itemClicked.connect(self._jump_to_search_result)
+        self.nav_tabs = QTabWidget()
+        self.nav_tabs.addTab(self.outline_list, "Headings")
+        self.nav_tabs.addTab(self.nav_pages_list, "Pages")
+        self.nav_tabs.addTab(self.nav_results_list, "Results")
+        nav_layout.addWidget(self.nav_tabs)
         self.nav_pane.hide()
         self.splitter.addWidget(self.nav_pane)
 
@@ -1270,7 +1725,7 @@ class WinWordMainWindow(QMainWindow):
         canvas_row.setContentsMargins(16, 20, 16, 36)
         canvas_row.setSpacing(6)
 
-        self.v_ruler = VerticalRuler(self.page_height_px, self.margin_px)
+        self.v_ruler = VerticalRulerWidget()
         self.v_ruler.hide()
         self.cb_vruler.toggled.connect(self.v_ruler.setVisible)
         canvas_row.addWidget(self.v_ruler, 0, Qt.AlignmentFlag.AlignTop)
@@ -1327,6 +1782,7 @@ class WinWordMainWindow(QMainWindow):
             self.centralWidget().layout().insertWidget(2, self.hf_banner)
         self.grid_overlay = GridlinesOverlay(self.page_frame)
         self.scroll_area.setWidget(canvas_container)
+        self.scroll_area.verticalScrollBar().valueChanged.connect(self._sync_vertical_ruler)
         self.splitter.addWidget(self.scroll_area)
         root_layout.addWidget(self.splitter, 1)
 
@@ -1340,18 +1796,27 @@ class WinWordMainWindow(QMainWindow):
         # Status bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
+        self.status_bar.setFixedHeight(24)
 
-        self.page_lbl = QLabel("Page 1 of 1")
+        self.page_lbl = QPushButton("Page 1 of 1")
+        self.page_lbl.setStyleSheet("QPushButton { color: #FFFFFF; background: transparent; border: none; padding: 0 8px; }")
+        self.page_lbl.clicked.connect(self.open_go_to_page_dialog)
         self.cols_lbl = QLabel("1 Col")
-        self.words_lbl = QLabel("0 words")
+        self.words_lbl = QPushButton("0 words")
+        self.words_lbl.setStyleSheet("QPushButton { color: #FFFFFF; background: transparent; border: none; padding: 0 8px; }")
+        self.words_lbl.clicked.connect(self.show_word_count_dialog)
         self.chars_lbl = QLabel("0 characters")
         self.lang_lbl = QLabel("English (United States)")
+        self.spelling_lbl = QLabel("✓ Spelling")
+        self.accessibility_lbl = QLabel("Accessibility: Good to go")
 
         self.status_bar.addWidget(self.page_lbl)
         self.status_bar.addWidget(self.cols_lbl)
         self.status_bar.addWidget(self.words_lbl)
         self.status_bar.addWidget(self.chars_lbl)
+        self.status_bar.addWidget(self.spelling_lbl)
         self.status_bar.addWidget(self.lang_lbl)
+        self.status_bar.addWidget(self.accessibility_lbl)
 
         zoom_widget = QWidget()
         zl = QHBoxLayout(zoom_widget)
@@ -1391,7 +1856,17 @@ class WinWordMainWindow(QMainWindow):
         z_minus.clicked.connect(lambda: self.zoom_slider.setValue(max(50, self.zoom_slider.value() - 10)))
         self.statusBar().addPermanentWidget(z_minus)
 
-        self.zoom_lbl = QLabel("100%")
+        z_plus = QToolButton()
+        z_plus.setText("+")
+        z_plus.setToolTip("Zoom In")
+        z_plus.setStyleSheet("QToolButton { border: none; padding: 0 5px; font-weight: bold; } QToolButton:hover { background: #E1DFDD; }")
+        z_plus.clicked.connect(lambda: self.zoom_slider.setValue(min(200, self.zoom_slider.value() + 10)))
+        self.statusBar().addPermanentWidget(z_plus)
+
+        self.zoom_lbl = QPushButton("100%")
+        self.zoom_lbl.setToolTip("Open Zoom dialog")
+        self.zoom_lbl.setStyleSheet("QPushButton { color: white; background: transparent; border: none; padding: 0 4px; }")
+        self.zoom_lbl.clicked.connect(self.open_zoom_dialog)
         zl.addWidget(self.zoom_lbl)
 
         self.status_bar.addPermanentWidget(zoom_widget)
@@ -1399,8 +1874,27 @@ class WinWordMainWindow(QMainWindow):
     def _on_ribbon_tab_changed(self, idx: int):
         if idx == 0:
             self.open_backstage(0)
+        elif idx in (self.table_design_idx, self.table_layout_idx, self.header_footer_idx):
+            return
         else:
             self._last_ribbon_idx = idx
+
+    def _set_editing_mode(self, mode: str):
+        protected = bool(self.sec_meta.properties.get("restrict_editing"))
+        self.editor.setReadOnly(protected or mode == "Viewing")
+        self.status_bar.showMessage(f"Mode: {mode}", 2000)
+
+    def _share_document(self):
+        if not self.current_file:
+            self.status_bar.showMessage("Save the document before sharing.", 2500)
+            return
+        QApplication.clipboard().setText(str(Path(self.current_file).resolve()))
+        self.status_bar.showMessage("Document path copied to the clipboard.", 3000)
+
+    def toggle_ribbon_collapse(self):
+        self._ribbon_collapsed = not self._ribbon_collapsed
+        self.ribbon.setFixedHeight(34 if self._ribbon_collapsed else 108)
+        self.ribbon_toggle_btn.setText("📌" if self._ribbon_collapsed else "^")
 
     def open_backstage(self, page_idx: int = 0):
         self.backstage.switch_page(page_idx)
@@ -1418,6 +1912,9 @@ class WinWordMainWindow(QMainWindow):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape and self.root_stack.currentIndex() == 1:
             self.close_backstage()
+            return
+        if event.key() == Qt.Key.Key_Escape and self._focus_mode:
+            self.toggle_focus_mode()
             return
         super().keyPressEvent(event)
 
@@ -1557,7 +2054,7 @@ class WinWordMainWindow(QMainWindow):
         g_edit = RibbonGroup("Editing")
         ed_col = QVBoxLayout()
         ed_col.setSpacing(2)
-        ed_col.addWidget(ribbon_btn("Find", "find", "Find (Ctrl+F)", slot=self.open_find_replace))
+        ed_col.addWidget(ribbon_btn("Find", "find", "Find (Ctrl+F)", slot=self.show_navigation_pane))
         ed_col.addWidget(ribbon_btn("Replace", "replace", "Replace (Ctrl+H)", slot=self.open_find_replace))
         ed_col.addWidget(ribbon_btn("Select", "select", "Select All (Ctrl+A)", slot=lambda: self.editor.selectAll()))
         g_edit.add_layout(ed_col)
@@ -1647,9 +2144,9 @@ class WinWordMainWindow(QMainWindow):
         layout.addWidget(v_sep())
 
         g_bg = RibbonGroup("Page Background")
-        g_bg.add_widget(ribbon_btn("Watermark", "watermark", "Configure Page Watermark", large=True, slot=lambda: WatermarkAndBordersDialog(lambda *_: None, self).exec()))
+        g_bg.add_widget(ribbon_btn("Watermark", "watermark", "Configure Page Watermark", large=True, slot=self.open_page_design_dialog))
         g_bg.add_widget(ribbon_btn("Page\nColor", "page_color", "Change Page Background Color", large=True, slot=self.pick_page_color))
-        g_bg.add_widget(ribbon_btn("Page\nBorders", "page_border", "Configure Page Borders", large=True, slot=lambda: WatermarkAndBordersDialog(lambda *_: None, self).exec()))
+        g_bg.add_widget(ribbon_btn("Page\nBorders", "page_border", "Configure Page Borders", large=True, slot=self.open_page_design_dialog))
         layout.addWidget(g_bg)
         layout.addStretch()
         return tab
@@ -1816,6 +2313,8 @@ class WinWordMainWindow(QMainWindow):
         b_pl.setChecked(True)
         g_views.add_widget(b_pl)
         g_views.add_widget(ribbon_btn("Web\nLayout", "web_layout", "Wide Web Layout", large=True, slot=self.toggle_paper_size))
+        self.btn_split_view = ribbon_btn("Split", "columns", "Split the document editor into two synchronized views", large=True, checkable=True, slot=self.toggle_split_view)
+        g_views.add_widget(self.btn_split_view)
         layout.addWidget(g_views)
         layout.addWidget(v_sep())
 
@@ -1841,7 +2340,6 @@ class WinWordMainWindow(QMainWindow):
         chk_g.toggled.connect(lambda _: self.toggle_gridlines_overlay())
         chk_n = QCheckBox("Navigation Pane")
         self.cb_nav = chk_n
-        chk_n.toggled.connect(lambda _: self.toggle_nav_dock())
         for c in (chk_r, chk_vr, chk_g, chk_n):
             show_col.addWidget(c)
         g_show.add_layout(show_col)
@@ -1889,6 +2387,53 @@ class WinWordMainWindow(QMainWindow):
 
         layout.addStretch()
         return tab
+
+    def _build_table_design_tab(self):
+        tab = QWidget()
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setSpacing(5)
+
+        styles = RibbonGroup("Table Styles")
+        for label, color in (("Blue", "#2B579A"), ("Green", "#217346"), ("Orange", "#D24726")):
+            button = QPushButton(label)
+            button.setStyleSheet(
+                f"QPushButton {{ color: {color}; border: 1px solid {color}; padding: 8px; }}"
+                f"QPushButton:hover {{ background: {color}; color: white; }}"
+            )
+            button.clicked.connect(lambda _, c=color: self.apply_table_accent(c))
+            styles.add_widget(button)
+        layout.addWidget(styles)
+        layout.addWidget(v_sep())
+        options = RibbonGroup("Table Style Options")
+        options.add_widget(ribbon_btn("Header Row", "table", "Format the first row as a header", slot=self.table_style_header_row))
+        options.add_widget(ribbon_btn("Cell Shading", "shading", "Shade selected cells", slot=self.table_shade_cells))
+        layout.addWidget(options)
+        layout.addStretch()
+        return tab
+
+    def _build_header_footer_tab(self):
+        tab = QWidget()
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setSpacing(5)
+        group = RibbonGroup("Header & Footer")
+        group.add_widget(ribbon_btn("Header", "header", "Edit the document header", large=True, slot=self.focus_header))
+        group.add_widget(ribbon_btn("Footer", "footer", "Edit the document footer", large=True, slot=self.focus_footer))
+        group.add_widget(ribbon_btn("Page Number", "page_num", "Insert page number in footer", large=True, slot=self.insert_page_number))
+        group.add_widget(ribbon_btn("Close", "reject", "Close Header and Footer", large=True, slot=self._exit_header_footer_mode))
+        layout.addWidget(group)
+        layout.addStretch()
+        return tab
+
+    def apply_table_accent(self, color: str):
+        table, cell = self._current_table_and_cell()
+        if table is None or cell is None:
+            self.status_bar.showMessage("Place the cursor inside a table first.", 2500)
+            return
+        cell_format = cell.format()
+        cell_format.setBackground(QBrush(QColor(color)))
+        cell.setFormat(cell_format)
 
     def _current_table_and_cell(self):
         cur = self.editor.textCursor()
@@ -1976,13 +2521,32 @@ class WinWordMainWindow(QMainWindow):
             ccur.mergeCharFormat(txt_fmt)
 
     def toggle_format_painter(self):
-        if self._copied_format is None:
+        if not self._format_painter_armed:
             self._copied_format = QTextCharFormat(self.editor.currentCharFormat())
-            self.status_bar.showMessage("Format copied — select text and click Painter again to apply", 3000)
+            self._copied_block_format = QTextBlockFormat(self.editor.textCursor().blockFormat())
+            self._format_painter_armed = True
+            self.btn_fmt_painter.setChecked(True)
+            self.status_bar.showMessage("Format copied — select text to apply it", 3000)
         else:
-            self._merge_format(self._copied_format)
-            self._copied_format = None
-            self.status_bar.showMessage("Format applied", 2000)
+            self._apply_copied_format_to_selection()
+
+    def _apply_copied_format_to_selection(self):
+        cursor = self.editor.textCursor()
+        if (
+            not self._format_painter_armed
+            or not cursor.hasSelection()
+            or self._copied_format is None
+            or self._copied_block_format is None
+        ):
+            return
+        cursor.mergeCharFormat(self._copied_format)
+        cursor.mergeBlockFormat(self._copied_block_format)
+        self.editor.setTextCursor(cursor)
+        self._copied_format = None
+        self._copied_block_format = None
+        self._format_painter_armed = False
+        self.btn_fmt_painter.setChecked(False)
+        self.status_bar.showMessage("Format applied", 2000)
 
     def apply_theme_accent(self, hex_color: str):
         fmt = QTextCharFormat()
@@ -1996,6 +2560,8 @@ class WinWordMainWindow(QMainWindow):
 
     def set_column_count(self, count: int):
         count = max(1, min(3, count))
+        if self._split_view_enabled:
+            self.toggle_split_view(False)
         current_html = self.editor.toHtml()
         self.column_count = count
         self.cols_lbl.setText(f"{count} Col" if count == 1 else f"{count} Cols")
@@ -2041,9 +2607,15 @@ class WinWordMainWindow(QMainWindow):
         AUTOSAVE_DIR.mkdir(parents=True, exist_ok=True)
         self.autosave_timer = QTimer(self)
         self.autosave_timer.timeout.connect(self.write_autosave_draft)
-        self.autosave_timer.start(15000)
+        self.autosave_timer.start(900000)
         if AUTOSAVE_FILE.exists():
             self.recover_autosave_draft(manual=False)
+
+    def set_auto_save_enabled(self, enabled: bool):
+        if enabled:
+            self.autosave_timer.start(900000)
+        else:
+            self.autosave_timer.stop()
 
     def recover_autosave_draft(self, manual: bool = False):
         if not AUTOSAVE_FILE.exists():
@@ -2280,9 +2852,12 @@ class WinWordMainWindow(QMainWindow):
 
         in_table = self.editor.textCursor().currentTable() is not None
         was_visible = self.ribbon.isTabVisible(self.table_tools_idx)
-        if in_table != was_visible:
-            self.ribbon.setTabVisible(self.table_tools_idx, in_table)
-            if not in_table and self.ribbon.currentIndex() == self.table_tools_idx:
+        self.ribbon.setTabVisible(self.table_tools_idx, in_table)
+        self.ribbon.setTabVisible(self.table_design_idx, in_table)
+        if in_table and not was_visible:
+            self.ribbon.setCurrentIndex(self.table_design_idx)
+        elif not in_table and was_visible:
+            if self.ribbon.currentIndex() in (self.table_tools_idx, self.table_design_idx):
                 self.ribbon.setCurrentIndex(max(1, self._last_ribbon_idx))
 
     def insert_page_break(self):
@@ -2378,12 +2953,15 @@ class WinWordMainWindow(QMainWindow):
         self.page_frame.page_height_px = self.page_height_px
         scale = self.zoom_percent / 100.0
         self.page_frame.setFixedWidth(int(self.page_width_px * scale))
-        self.page_inner.setContentsMargins(self.margin_px, self.margin_px // 2, self.margin_px, self.margin_px // 2)
+        scaled_margin = int(round(self.margin_px * scale))
+        self.page_inner.setContentsMargins(
+            scaled_margin,
+            scaled_margin // 2,
+            scaled_margin,
+            scaled_margin // 2,
+        )
         self.h_ruler.sync_metrics(self.page_width_px, self.margin_px, scale)
-        self.v_ruler.page_height_px = self.page_height_px
-        self.v_ruler.margin_px = self.margin_px
-        self.v_ruler.zoom = scale
-        self.v_ruler.update()
+        self._sync_vertical_ruler()
         self._on_text_changed()
 
     def toggle_margins(self):
@@ -2408,6 +2986,37 @@ class WinWordMainWindow(QMainWindow):
             self.page_frame._apply_frame_style()
             self.page_frame.update()
 
+    def open_page_design_dialog(self):
+        WatermarkAndBordersDialog(self.apply_page_design, self).exec()
+
+    def strip_inspected_data(self, strip_hf: bool, strip_comments: bool):
+        if strip_hf:
+            self.header_edit.clear()
+            self.footer_edit.clear()
+            self.page_frame.watermark_text = ""
+            self.page_frame.update()
+        if strip_comments:
+            position = self.editor.textCursor().position()
+            clean_html = re.sub(
+                r"<!--.*?-->", "", self.editor.toHtml(), flags=re.DOTALL
+            )
+            self.editor.setHtml(clean_html)
+            cursor = self.editor.textCursor()
+            cursor.setPosition(min(position, self.editor.document().characterCount() - 1))
+            self.editor.setTextCursor(cursor)
+            self._track_changes = False
+
+    def apply_page_design(self, watermark: str, border_style: str, page_color: QColor):
+        self.page_frame.watermark_text = "" if watermark.strip().upper() == "NONE" else watermark.strip()
+        self.page_frame.border_style = border_style
+        self.page_frame.border_hex = (
+            "#2B579A" if border_style in ("Box (Word Blue)", "Double Border") else "#C8C6C4"
+        )
+        if page_color.isValid():
+            self.page_frame.page_bg_hex = page_color.name()
+        self.page_frame._apply_frame_style()
+        self.page_frame.update()
+
     def toggle_dark_canvas(self):
         self.dark_page = not self.dark_page
         if self.dark_page:
@@ -2425,10 +3034,53 @@ class WinWordMainWindow(QMainWindow):
         self.page_frame.update()
 
     def toggle_focus_mode(self):
-        vis = not self.ribbon.isVisible()
-        self.ribbon.setVisible(vis)
-        self.h_ruler.setVisible(vis and self.cb_ruler.isChecked())
-        self.v_ruler.setVisible(vis and self.cb_vruler.isChecked())
+        self._focus_mode = not self._focus_mode
+        if self._focus_mode:
+            self._focus_was_maximized = self.isMaximized()
+            self.showFullScreen()
+            self.office_title_bar.hide()
+            self.ribbon.hide()
+            self.h_ruler.hide()
+            self.v_ruler.hide()
+            self.status_bar.hide()
+        else:
+            self.showMaximized() if self._focus_was_maximized else self.showNormal()
+            self.office_title_bar.show()
+            self.ribbon.show()
+            self.h_ruler.setVisible(self.cb_ruler.isChecked())
+            self.v_ruler.setVisible(self.cb_vruler.isChecked())
+            self.status_bar.show()
+
+    def toggle_split_view(self, checked: bool | None = None):
+        enable = not self._split_view_enabled if checked is None else checked
+        if enable == self._split_view_enabled:
+            return
+        if enable and self.column_count != 1:
+            self.status_bar.showMessage("Split view is available with a single-column layout.", 3000)
+            self.btn_split_view.setChecked(False)
+            return
+
+        self._split_view_enabled = enable
+        self.btn_split_view.setChecked(enable)
+        if enable:
+            self._split_editor = self._make_editor_pane()
+            self._split_editor.setDocument(self.editor.document())
+            self._split_editor.setFont(self.editor.font())
+            self.column_editors.append(self._split_editor)
+            self.columns_layout.setDirection(QBoxLayout.Direction.TopToBottom)
+            self.columns_layout.addWidget(self._split_editor, 1)
+            self.status_bar.showMessage("Split view enabled; both panes edit the same document.", 2500)
+        else:
+            split_editor = self._split_editor
+            if split_editor is not None:
+                self.columns_layout.removeWidget(split_editor)
+                self.column_editors.remove(split_editor)
+                split_editor.setParent(None)
+                split_editor.deleteLater()
+                self._split_editor = None
+            self.columns_layout.setDirection(QBoxLayout.Direction.LeftToRight)
+            self.editor = self.column_editors[0]
+            self.editor.setFocus()
 
     def _set_dirty(self, dirty: bool):
         if self._is_dirty == dirty:
@@ -2468,6 +3120,13 @@ class WinWordMainWindow(QMainWindow):
         self.zoom_lbl.setText(f"{val}%")
         self._sync_page_geometry()
 
+    def open_zoom_dialog(self):
+        value, accepted = QInputDialog.getInt(
+            self, "Zoom", "Zoom percentage:", self.zoom_percent, 50, 200, 5
+        )
+        if accepted:
+            self.zoom_slider.setValue(value)
+
     def transform_case(self, mode: str):
         cursor = self.editor.textCursor()
         if cursor.hasSelection():
@@ -2483,11 +3142,46 @@ class WinWordMainWindow(QMainWindow):
 
     def _nav_find(self):
         q = self.nav_search.text()
-        if q and not self.editor.find(q):
+        if not q:
+            self.nav_results_list.clear()
+            return
+        self.nav_results_list.clear()
+        text = self.editor.toPlainText()
+        for match in re.finditer(re.escape(q), text, re.IGNORECASE):
+            position = match.start()
+            line = text.count("\n", 0, position) + 1
+            item = QListWidgetItem(f"Line {line}: {match.group(0)}")
+            item.setData(Qt.ItemDataRole.UserRole, position)
+            item.setData(Qt.ItemDataRole.UserRole + 1, match.end())
+            self.nav_results_list.addItem(item)
+        self.nav_tabs.setCurrentWidget(self.nav_results_list)
+        if not self.editor.find(q):
             c = self.editor.textCursor()
             c.movePosition(QTextCursor.MoveOperation.Start)
             self.editor.setTextCursor(c)
             self.editor.find(q)
+
+    def _jump_to_search_result(self, item: QListWidgetItem):
+        cursor = self.editor.textCursor()
+        position = int(item.data(Qt.ItemDataRole.UserRole))
+        cursor.setPosition(position)
+        cursor.setPosition(
+            int(item.data(Qt.ItemDataRole.UserRole + 1)),
+            QTextCursor.MoveMode.KeepAnchor,
+        )
+        self.editor.setTextCursor(cursor)
+        self.editor.setFocus()
+
+    def _jump_to_page_item(self, item: QListWidgetItem):
+        page = int(item.data(Qt.ItemDataRole.UserRole))
+        self.scroll_area.verticalScrollBar().setValue(
+            int((page - 1) * self.page_height_px * self.zoom_factor)
+        )
+
+    def show_navigation_pane(self):
+        self.cb_nav.setChecked(True)
+        self.nav_pane.show()
+        self.nav_search.setFocus()
 
     def _refresh_outline(self):
         self.outline_list.clear()
@@ -2777,6 +3471,7 @@ class WinWordMainWindow(QMainWindow):
         if not path:
             return
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        self._configure_printer(printer)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(path)
         self._printable_document().print(printer)
@@ -2784,9 +3479,25 @@ class WinWordMainWindow(QMainWindow):
 
     def print_document(self):
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        self._configure_printer(printer)
         dlg = QPrintDialog(printer, self)
         if dlg.exec():
             self._printable_document().print(printer)
+
+    def _configure_printer(self, printer: QPrinter):
+        state = self.page_setup_state
+        printer.setPageOrientation(
+            QPageLayout.Orientation.Landscape
+            if state.get("orientation") == "Landscape"
+            else QPageLayout.Orientation.Portrait
+        )
+        paper_id = {
+            "Letter": QPageSize.PageSizeId.Letter,
+            "A4": QPageSize.PageSizeId.A4,
+            "Legal": QPageSize.PageSizeId.Legal,
+        }.get(state.get("paper_label", "Letter"), QPageSize.PageSizeId.Letter)
+        printer.setPageSize(QPageSize(paper_id))
+        printer.setCopyCount(self.backstage.print_copies_sb.value())
 
     def print_preview(self):
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
@@ -2826,7 +3537,32 @@ class WinWordMainWindow(QMainWindow):
         self.status_bar.showMessage("Loaded sample document", 3000)
 
     def load_template(self, kind: str):
-        if kind == "report":
+        if kind == "single":
+            self.header_edit.clear()
+            self.footer_edit.clear()
+            self.editor.setHtml("<p style='margin:0;'>Start typing here.</p>")
+        elif kind == "apa":
+            self.header_edit.setText("RESEARCH PAPER")
+            self.footer_edit.setText("Page 1")
+            self.editor.setHtml("""
+                <h1 style='text-align:center; font-size:16pt;'>Research Paper Title</h1>
+                <p style='text-align:center;'>Author Name<br>Institutional Affiliation</p>
+                <h2>Abstract</h2><p>Write a concise abstract describing the research question, method, and findings.</p>
+                <h2>Introduction</h2><p>Introduce the topic and state the purpose of this paper.</p>
+                <h2>References</h2><p>Author, A. A. (Year). Title of work. Publisher.</p>
+            """)
+        elif kind == "cover_letter":
+            self.header_edit.setText("BUSINESS COVER LETTER")
+            self.footer_edit.clear()
+            self.editor.setHtml("""
+                <p>Your Name<br>Street Address<br>City, State ZIP<br>Email | Phone</p>
+                <p>Date</p><p>Hiring Manager<br>Company Name<br>Company Address</p>
+                <p>Dear Hiring Manager:</p>
+                <p>Introduce yourself and explain why you are writing.</p>
+                <p>Describe relevant experience and how it can benefit the organization.</p>
+                <p>Sincerely,<br>Your Name</p>
+            """)
+        elif kind == "report":
             self.header_edit.setText("QUARTERLY TECHNICAL REPORT")
             self.footer_edit.setText("Confidential — Internal Systems Engineering")
             self.editor.setHtml("""
@@ -2878,15 +3614,31 @@ class WinWordMainWindow(QMainWindow):
         self._update_stats()
 
     def _all_plain_text(self) -> str:
-        return "\n".join(ed.toPlainText() for ed in self.column_editors if ed.toPlainText().strip())
+        seen_documents = set()
+        texts = []
+        for editor in self.column_editors:
+            doc_id = id(editor.document())
+            if doc_id not in seen_documents:
+                seen_documents.add(doc_id)
+                text = editor.toPlainText().strip()
+                if text:
+                    texts.append(text)
+        return "\n".join(texts)
 
     def _update_stats(self):
         txt = self._all_plain_text()
         words = len(txt.split())
         chars = len(txt)
-        self.page_lbl.setText(f"Page {self._current_page()} of {self._total_pages()}")
+        total_pages = self._total_pages()
+        self.page_lbl.setText(f"Page {self._current_page()} of {total_pages}")
         self.words_lbl.setText(f"{words} words")
         self.chars_lbl.setText(f"{chars} characters")
+        if self.nav_pages_list.count() != total_pages:
+            self.nav_pages_list.clear()
+            for page in range(1, total_pages + 1):
+                item = QListWidgetItem(f"Page {page}")
+                item.setData(Qt.ItemDataRole.UserRole, page)
+                self.nav_pages_list.addItem(item)
 
     def show_word_count_dialog(self):
         txt = self.editor.toPlainText()
@@ -2899,12 +3651,20 @@ class WinWordMainWindow(QMainWindow):
             f"Paragraphs: {paras}\nWords: {words}\nCharacters (no spaces): {chars_no}\nCharacters (with spaces): {chars_with}"
         )
 
+    def open_go_to_page_dialog(self):
+        page, accepted = QInputDialog.getInt(
+            self, "Go To Page", "Page number:", self._current_page(), 1, self._total_pages()
+        )
+        if accepted:
+            target_y = int((page - 1) * self.page_height_px * self.zoom_factor)
+            self.scroll_area.verticalScrollBar().setValue(target_y)
+
     def _connect_shortcuts(self):
         QAction("New", self, shortcut=QKeySequence.StandardKey.New, triggered=self.new_file)
         QAction("Open", self, shortcut=QKeySequence.StandardKey.Open, triggered=self.open_file)
         QAction("Save", self, shortcut=QKeySequence.StandardKey.Save, triggered=self.save_file)
         QAction("Print", self, shortcut=QKeySequence.StandardKey.Print, triggered=self.print_document)
-        QAction("Find", self, shortcut=QKeySequence.StandardKey.Find, triggered=self.open_find_replace)
+        QAction("Find", self, shortcut=QKeySequence.StandardKey.Find, triggered=self.show_navigation_pane)
         QAction("Cycle Columns", self, shortcut=QKeySequence("Ctrl+Shift+M"), triggered=self.cycle_columns)
         QAction("Recover Draft", self, shortcut=QKeySequence("Ctrl+Shift+R"), triggered=lambda: self.recover_autosave_draft(manual=True))
 
@@ -2914,11 +3674,12 @@ class WinWordMainWindow(QMainWindow):
 
 
     def _sync_vertical_ruler(self):
-        self.v_ruler.page_height_px = self.page_frame.page_height_px
-        self.v_ruler.margin_y_px = int(self.page_setup_state.get("margin_top_in", 0.5) * 96 * self.zoom_factor)
-        self.v_ruler.scroll_y = self.scroll_area.verticalScrollBar().value()
-        self.v_ruler.zoom = self.zoom_factor
-        self.v_ruler.update()
+        self.v_ruler.sync_metrics(
+            page_height_px=self.page_frame.page_height_px,
+            margin_y_px=self.margin_px // 2,
+            scroll_y=self.scroll_area.verticalScrollBar().value(),
+            zoom=self.zoom_factor,
+        )
 
     def open_font_dialog(self):
         FontSettingsDialog(self.editor.currentCharFormat(), self.editor.mergeCurrentCharFormat, self).exec()
@@ -2947,20 +3708,20 @@ class WinWordMainWindow(QMainWindow):
         ).exec()
 
     def toggle_clipboard_dock(self):
-        if not hasattr(self, "clip_dock"):
+        if self.clip_dock is None:
             self.clip_dock = ClipboardHistoryDock(lambda t: self.editor.textCursor().insertText(t), self)
             self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.clip_dock)
         self.clip_dock.setVisible(not self.clip_dock.isVisible())
 
     def toggle_nav_dock(self):
-        if not hasattr(self, "nav_dock"):
+        if self.nav_dock is None:
             self.nav_dock = NavigationPaneDock(self.editor, self)
             self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.nav_dock)
         self.nav_dock.refresh_headings()
         self.nav_dock.setVisible(not self.nav_dock.isVisible())
 
     def toggle_comments_dock(self):
-        if not hasattr(self, "comments_dock"):
+        if self.comments_dock is None:
             self.comments_dock = CommentsAndReviewDock(self.editor, self)
             self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.comments_dock)
         self.comments_dock.setVisible(not self.comments_dock.isVisible())
@@ -2999,7 +3760,7 @@ class WinWordMainWindow(QMainWindow):
     def _insert_next_merge_field(self):
         flds = self.mail_merge.fields()
         if flds:
-            idx = getattr(self, "_mf_cycle", 0) % len(flds)
+            idx = self._mf_cycle % len(flds)
             self._mf_cycle = idx + 1
             self.editor.textCursor().insertText(f"«{flds[idx]}»")
 
@@ -3073,10 +3834,15 @@ class WinWordMainWindow(QMainWindow):
 
     def _enter_header_footer_mode(self):
         self.hf_banner.show()
+        self.ribbon.setTabVisible(self.header_footer_idx, True)
+        self.ribbon.setCurrentIndex(self.header_footer_idx)
         self.editor.setStyleSheet(self.editor.styleSheet() + " QTextEdit { color: #8A8886; }")
 
     def _exit_header_footer_mode(self):
         self.hf_banner.hide()
+        self.ribbon.setTabVisible(self.header_footer_idx, False)
+        if self.ribbon.currentIndex() == self.header_footer_idx:
+            self.ribbon.setCurrentIndex(max(1, self._last_ribbon_idx))
         self.editor.setStyleSheet(self.editor.styleSheet().replace(" QTextEdit { color: #8A8886; }", ""))
         self.editor.setFocus()
 
@@ -3092,15 +3858,33 @@ class WinWordMainWindow(QMainWindow):
         )
 
     def accept_tracked_change(self):
-        if self._track_changes:
-            self.status_bar.showMessage("Accepted the current tracked change", 2500)
+        cursor = self.editor.textCursor()
+        if not cursor.hasSelection():
+            self.status_bar.showMessage("Select a tracked change to accept.", 2500)
+            return
+        is_deletion = cursor.charFormat().fontStrikeOut()
+        if is_deletion:
+            cursor.removeSelectedText()
+        else:
+            fmt = QTextCharFormat()
+            fmt.setForeground(QBrush(QColor("#252423")))
+            fmt.setFontUnderline(False)
+            cursor.mergeCharFormat(fmt)
+        self.status_bar.showMessage("Accepted selected change", 2500)
 
     def reject_tracked_change(self):
-        if self._track_changes:
-            cursor = self.editor.textCursor()
-            if cursor.hasSelection():
-                cursor.removeSelectedText()
-            self.status_bar.showMessage("Rejected the current tracked change", 2500)
+        cursor = self.editor.textCursor()
+        if not cursor.hasSelection():
+            self.status_bar.showMessage("Select a tracked change to reject.", 2500)
+            return
+        if cursor.charFormat().fontStrikeOut():
+            fmt = QTextCharFormat()
+            fmt.setForeground(QBrush(QColor("#252423")))
+            fmt.setFontStrikeOut(False)
+            cursor.mergeCharFormat(fmt)
+        else:
+            cursor.removeSelectedText()
+        self.status_bar.showMessage("Rejected selected change", 2500)
 
 
     def _clear_all_formatting(self):

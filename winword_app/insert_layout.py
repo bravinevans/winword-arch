@@ -260,7 +260,10 @@ class WatermarkAndBordersDialog(QDialog):
         vl = QVBoxLayout(self)
         form = QFormLayout()
 
-        self.wm_ed = QLineEdit("CONFIDENTIAL")
+        self.wm_ed = QComboBox()
+        self.wm_ed.setEditable(True)
+        self.wm_ed.addItems(["CONFIDENTIAL", "DRAFT", "DO NOT COPY", "NONE"])
+        self.wm_ed.setCurrentText("CONFIDENTIAL")
         form.addRow("Watermark text:", self.wm_ed)
 
         self.border_cb = QComboBox()
@@ -286,5 +289,5 @@ class WatermarkAndBordersDialog(QDialog):
             self._page_color = c
 
     def _submit(self):
-        self.on_apply(self.wm_ed.text().strip(), self.border_cb.currentText(), self._page_color)
+        self.on_apply(self.wm_ed.currentText().strip(), self.border_cb.currentText(), self._page_color)
         self.accept()
