@@ -11,7 +11,7 @@ def v_sep() -> QFrame:
     line.setFrameShape(QFrame.Shape.VLine)
     line.setFrameShadow(QFrame.Shadow.Plain)
     line.setFixedWidth(1)
-    line.setStyleSheet("background-color: #E1DFDD; border: none; margin-top: 8px; margin-bottom: 8px;")
+    line.setStyleSheet("background-color: #D2D0CE; border: none; margin-top: 8px; margin-bottom: 8px;")
     return line
 
 
@@ -56,8 +56,8 @@ def ribbon_btn(
                 font-size: 11px;
                 padding: 4px 6px;
             }
-            QToolButton:hover { background: #EDF4FC; border: 1px solid #D2D0CE; }
-            QToolButton:pressed, QToolButton:checked { background: #C7E0F4; border: 1px solid #2B579A; }
+            QToolButton:hover { background: #E5E5E5; border: 1px solid transparent; }
+            QToolButton:pressed, QToolButton:checked { background: #D2E3FC; border: 1px solid transparent; }
         """)
     else:
         if resolved_svg:
@@ -79,8 +79,8 @@ def ribbon_btn(
                 font-size: 11px;
                 padding: 2px 7px;
             }
-            QToolButton:hover { background: #EDEBE9; border: 1px solid #D2D0CE; }
-            QToolButton:pressed, QToolButton:checked { background: #CFE4FA; border: 1px solid #2B579A; color: #2B579A; font-weight: bold; }
+            QToolButton:hover { background: #E5E5E5; border: 1px solid transparent; }
+            QToolButton:pressed, QToolButton:checked { background: #D2E3FC; border: 1px solid transparent; color: #2B579A; font-weight: bold; }
         """)
 
     if slot is not None:
@@ -228,12 +228,12 @@ class HorizontalRulerWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w = self.width()
         h = self.height()
-        painter.fillRect(0, 0, w, h, QColor("#F3F2F1"))
+        painter.fillRect(0, 0, w, h, QColor("#F3F3F3"))
 
         m = min(int(round(self.margin_px * self.zoom)), w // 3)
-        painter.fillRect(0, 5, m, h - 10, QColor("#D2D0CE"))
+        painter.fillRect(0, 5, m, h - 10, QColor("#D6D6D6"))
         painter.fillRect(m, 5, max(10, w - 2 * m), h - 10, QColor("#FFFFFF"))
-        painter.fillRect(w - m, 5, m, h - 10, QColor("#D2D0CE"))
+        painter.fillRect(w - m, 5, m, h - 10, QColor("#D6D6D6"))
 
         painter.setPen(QPen(QColor("#8A8886"), 1))
         painter.drawRect(0, 5, w - 1, h - 10)
@@ -304,15 +304,15 @@ class VerticalRulerWidget(QWidget):
         painter = QPainter(self)
         w = self.width()
         h = self.height()
-        painter.fillRect(0, 0, w, h, QColor("#E6E6E6"))
+        painter.fillRect(0, 0, w, h, QColor("#E8E8E8"))
 
         top_offset = 18 - self.scroll_y
         ph = int(round(self.page_height_px * self.zoom))
         my = int(round(self.margin_y_px * self.zoom))
 
-        painter.fillRect(4, top_offset, w - 8, my, QColor("#D2D0CE"))
+        painter.fillRect(4, top_offset, w - 8, my, QColor("#D6D6D6"))
         painter.fillRect(4, top_offset + my, w - 8, max(20, ph - 2 * my), QColor("#FFFFFF"))
-        painter.fillRect(4, top_offset + ph - my, w - 8, my, QColor("#D2D0CE"))
+        painter.fillRect(4, top_offset + ph - my, w - 8, my, QColor("#D6D6D6"))
 
         painter.setPen(QPen(QColor("#8A8886"), 1))
         painter.drawRect(4, top_offset, w - 8, ph)

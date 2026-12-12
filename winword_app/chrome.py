@@ -1,8 +1,8 @@
-from PyQt6.QtCore import Qt, QSize, QPoint, pyqtSignal
+from PyQt6.QtCore import Qt, QSize, QPoint, QEasingCurve, QPropertyAnimation, pyqtSignal
 from PyQt6.QtGui import QFont, QColor, QFontMetrics
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QToolButton, QLineEdit, QSizePolicy,
-    QFrame, QListWidget, QListWidgetItem, QGraphicsDropShadowEffect
+    QFrame, QListWidget, QListWidgetItem, QGraphicsDropShadowEffect, QComboBox, QSpinBox
 )
 from .icons import fluent_icon
 
@@ -118,18 +118,22 @@ class OfficeTitleBar(QWidget):
         self.search_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.search_box.setStyleSheet("""
             QLineEdit {
-                background-color: #EBF2FA;
-                color: #252423;
-                border: 1px solid #8BB3E8;
+                background-color: #FFFFFF;
+                color: #605E5C;
+                border: 1px solid #8A8886;
                 border-radius: 4px;
-                padding: 2px 12px;
+                padding: 2px 8px;
                 font-size: 12px;
             }
             QLineEdit:focus {
                 background-color: #FFFFFF;
-                border: 1px solid #FFFFFF;
+                border: 1px solid #605E5C;
             }
         """)
+        self.search_box.addAction(
+            fluent_icon("find", "#605E5C", 16),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
         self.search_box.textChanged.connect(self._on_search_text)
         self.search_box.returnPressed.connect(self._execute_top_command)
         hl.addWidget(self.search_box)
@@ -149,7 +153,8 @@ class OfficeTitleBar(QWidget):
         self.user_badge = user_badge
 
         self.btn_min = QToolButton()
-        self.btn_min.setText("─")
+        self.btn_min.setIcon(fluent_icon("window_minimize", "#FFFFFF", 16))
+        self.btn_min.setIconSize(QSize(16, 16))
         self.btn_min.setToolTip("Minimize")
         self.btn_min.setFixedSize(46, 40)
         self.btn_min.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #3E6DB5; }")
@@ -157,7 +162,8 @@ class OfficeTitleBar(QWidget):
         hl.addWidget(self.btn_min)
 
         self.btn_max = QToolButton()
-        self.btn_max.setText("□")
+        self.btn_max.setIcon(fluent_icon("window_maximize", "#FFFFFF", 16))
+        self.btn_max.setIconSize(QSize(16, 16))
         self.btn_max.setToolTip("Maximize / Restore")
         self.btn_max.setFixedSize(46, 40)
         self.btn_max.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #3E6DB5; }")
@@ -165,7 +171,8 @@ class OfficeTitleBar(QWidget):
         hl.addWidget(self.btn_max)
 
         self.btn_close = QToolButton()
-        self.btn_close.setText("✕")
+        self.btn_close.setIcon(fluent_icon("window_close", "#FFFFFF", 16))
+        self.btn_close.setIconSize(QSize(16, 16))
         self.btn_close.setToolTip("Close")
         self.btn_close.setFixedSize(46, 40)
         self.btn_close.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #E81123; }")
@@ -236,10 +243,10 @@ class OfficeTitleBar(QWidget):
     def _toggle_maximize(self):
         if self.main_window.isMaximized():
             self.main_window.showNormal()
-            self.btn_max.setText("□")
+            self.btn_max.setIcon(fluent_icon("window_maximize", "#FFFFFF", 16))
         else:
             self.main_window.showMaximized()
-            self.btn_max.setText("❐")
+            self.btn_max.setIcon(fluent_icon("window_restore", "#FFFFFF", 16))
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -292,10 +299,30 @@ class MiniSelectionToolbar(QFrame):
         shadow.setOffset(0, 3)
         shadow.setColor(QColor(0, 0, 0, 45))
         self.setGraphicsEffect(shadow)
+        self._position_animation = QPropertyAnimation(self, b"pos", self)
+        self._position_animation.setDuration(100)
+        self._position_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         hl = QHBoxLayout(self)
         hl.setContentsMargins(6, 4, 6, 4)
         hl.setSpacing(2)
+
+        self.font_combo = QComboBox()
+        self.font_combo.setEditable(True)
+        self.font_combo.addItems(["Calibri", "Carlito", "Liberation Sans", "DejaVu Sans", "Georgia", "JetBrains Mono"])
+        self.font_combo.setCurrentText("Calibri")
+        self.font_combo.setFixedSize(112, 25)
+        self.font_combo.setToolTip("Font")
+        self.font_combo.currentTextChanged.connect(main_window.change_font_family)
+        hl.addWidget(self.font_combo)
+
+        self.font_size = QSpinBox()
+        self.font_size.setRange(6, 144)
+        self.font_size.setValue(11)
+        self.font_size.setFixedSize(52, 25)
+        self.font_size.setToolTip("Font Size")
+        self.font_size.valueChanged.connect(main_window.change_font_size)
+        hl.addWidget(self.font_size)
 
         for svg_name, tip, slot in [
             ("bold", "Bold (Ctrl+B)", lambda: main_window.toggle_bold()),
@@ -303,9 +330,7 @@ class MiniSelectionToolbar(QFrame):
             ("underline", "Underline (Ctrl+U)", lambda: main_window.toggle_underline()),
             ("highlight", "Highlight Color", lambda: main_window.pick_highlight_color()),
             ("fontcolor", "Font Color", lambda: main_window.pick_font_color()),
-            ("painter", "Format Painter", lambda: main_window.toggle_format_painter()),
             ("bullets", "Bullets", lambda: main_window.toggle_bullets()),
-            ("numbering", "Numbering", lambda: main_window.toggle_numbering()),
         ]:
             b = QToolButton()
             b.setIcon(fluent_icon(svg_name, "#323130", 14))
@@ -315,18 +340,42 @@ class MiniSelectionToolbar(QFrame):
             b.clicked.connect(slot)
             hl.addWidget(b)
 
+        comment_btn = QToolButton()
+        comment_btn.setIcon(fluent_icon("comment", "#2B579A", 16))
+        comment_btn.setIconSize(QSize(16, 16))
+        comment_btn.setToolTip("New Comment")
+        comment_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        comment_btn.clicked.connect(main_window.start_new_comment)
+        hl.addWidget(comment_btn)
+
         self.adjustSize()
         self.hide()
 
     def update_for_editor(self, editor):
         cur = editor.textCursor()
         if not cur.hasSelection() or not cur.selectedText().strip():
+            self._position_animation.stop()
             self.hide()
             return
+        char_format = cur.charFormat()
+        family = char_format.fontFamily()
+        self.font_combo.blockSignals(True)
+        self.font_combo.setCurrentText(family or "Calibri")
+        self.font_combo.blockSignals(False)
+        point_size = char_format.fontPointSize()
+        if point_size:
+            self.font_size.blockSignals(True)
+            self.font_size.setValue(round(point_size))
+            self.font_size.blockSignals(False)
         crect = editor.cursorRect(cur)
         top_left = editor.viewport().mapTo(self.main_window, crect.topLeft())
         x = max(12, min(self.main_window.width() - self.width() - 12, top_left.x() - 40))
         y = max(44, top_left.y() - self.height() - 10)
-        self.move(x, y)
+        self._position_animation.stop()
+        if not self.isVisible():
+            self.move(x, y + 6)
         self.raise_()
         self.show()
+        self._position_animation.setStartValue(self.pos())
+        self._position_animation.setEndValue(QPoint(x, y))
+        self._position_animation.start()

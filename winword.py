@@ -301,14 +301,16 @@ class PaginatedPageFrame(QFrame):
             painter.drawRect(8, 8, self.width() - 17, ph - 17)
 
         if h > ph:
-            gap_h = 18
+            gap_h = 24
             y = ph
             page_num = 2
             while y < h:
-                painter.fillRect(0, y - (gap_h // 2), self.width(), gap_h, QColor("#E6E6E6"))
+                painter.fillRect(0, y - (gap_h // 2), self.width(), gap_h, QColor("#E8E8E8"))
                 painter.setPen(QPen(QColor("#C8C6C4"), 1))
                 painter.drawLine(0, y - (gap_h // 2), self.width(), y - (gap_h // 2))
                 painter.drawLine(0, y + (gap_h // 2), self.width(), y + (gap_h // 2))
+                painter.drawLine(0, y + (gap_h // 2), 0, min(h, y + ph))
+                painter.drawLine(self.width() - 1, y + (gap_h // 2), self.width() - 1, min(h, y + ph))
                 painter.setPen(QPen(QColor("#605E5C"), 1))
                 painter.setFont(QFont("Segoe UI", 8))
                 painter.drawText(self.width() - 62, y + (gap_h // 2) + 14, f"Page {page_num}")
@@ -903,6 +905,64 @@ class FindReplaceDialog(QDialog):
         QMessageBox.information(self, "Replace All", f"Replaced {count} occurrence(s).")
 
 
+class TemplatePreview(QWidget):
+    def __init__(self, variant: str, parent=None):
+        super().__init__(parent)
+        self.variant = variant
+        self.setMinimumHeight(90)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor("#F8F8F8"))
+        scale = min((self.width() - 24) / 58, (self.height() - 12) / 76)
+        page_w, page_h = 54 * scale, 72 * scale
+        left = (self.width() - page_w) / 2
+        top = (self.height() - page_h) / 2
+        page = QRectF(left, top, page_w, page_h)
+        painter.fillRect(page.translated(2, 2), QColor("#D2D0CE"))
+        painter.fillRect(page, QColor("#FFFFFF"))
+        painter.setPen(QPen(QColor("#C8C6C4"), 1))
+        painter.drawRect(page)
+
+        x = left + 8 * scale
+        right = left + page_w - 7 * scale
+        y = top + 8 * scale
+        line_height = max(1.0, scale)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#2B579A"))
+        painter.drawRect(QRectF(x, y, max(8 * scale, (right - x) * 0.62), 2 * scale))
+        y += 6 * scale
+
+        if self.variant == "resume_doc":
+            painter.fillRect(QRectF(x, y, 9 * scale, page_h - (y - top) - 7 * scale), QColor("#EAF2FB"))
+            painter.setBrush(QColor("#8A8886"))
+            for row in range(5):
+                painter.drawRect(QRectF(x + 13 * scale, y + row * 5 * scale, (right - x) * 0.64, line_height))
+        elif self.variant == "spec_doc":
+            painter.setPen(QPen(QColor("#D2D0CE"), 1))
+            painter.setBrush(QColor("#F3F3F3"))
+            painter.drawRect(QRectF(x, y, right - x, 12 * scale))
+            y += 16 * scale
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#8A8886"))
+            for row in range(6):
+                painter.drawRect(QRectF(x, y + row * 4 * scale, (right - x) * (0.9 if row % 2 == 0 else 0.72), line_height))
+        elif self.variant == "notes_doc":
+            painter.setBrush(QColor("#C50F1F"))
+            for row in range(5):
+                row_y = y + row * 7 * scale
+                painter.drawEllipse(QRectF(x, row_y, 2 * scale, 2 * scale))
+                painter.setBrush(QColor("#8A8886"))
+                painter.drawRect(QRectF(x + 5 * scale, row_y + 0.5 * scale, (right - x) * 0.72, line_height))
+                painter.setBrush(QColor("#C50F1F"))
+        else:
+            painter.setBrush(QColor("#8A8886"))
+            for row in range(7):
+                width = (right - x) * (0.92 if row % 3 else 0.68)
+                painter.drawRect(QRectF(x, y + row * 5 * scale, width, line_height))
+
+
 class BackstagePanel(QWidget):
     def __init__(self, win: "WinWordMainWindow", parent=None):
         super().__init__(parent)
@@ -989,7 +1049,7 @@ class BackstagePanel(QWidget):
 
         # Right Backstage Content Surface
         right_panel = QWidget()
-        right_panel.setStyleSheet("background-color: #F3F2F1;")
+        right_panel.setStyleSheet("background-color: #F3F3F3;")
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(36, 28, 36, 28)
         right_layout.setSpacing(16)
@@ -1024,11 +1084,8 @@ class BackstagePanel(QWidget):
         vl.setContentsMargins(6, 6, 6, 6)
         vl.setSpacing(6)
 
-        preview = QLabel()
-        preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview.setFixedHeight(90)
+        preview = TemplatePreview(icon_txt)
         preview.setStyleSheet("background: #F8F8F8; border: 1px solid #E1DFDD;")
-        preview.setPixmap(fluent_icon(icon_txt, "#2B579A", 42).pixmap(42, 42))
         vl.addWidget(preview)
 
         lbl_t = QLabel(title)
@@ -1111,11 +1168,51 @@ class BackstagePanel(QWidget):
         cards_scroll = QScrollArea()
         cards_scroll.setWidgetResizable(True)
         cards_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        cards_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        cards_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         cards_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         cards_scroll.setFixedHeight(205)
         cards_scroll.setWidget(cards_container)
-        layout.addWidget(cards_scroll)
+        cards_row_layout = QHBoxLayout()
+        cards_row_layout.setContentsMargins(0, 0, 0, 0)
+        cards_row_layout.setSpacing(4)
+
+        prev_templates = QToolButton()
+        prev_templates.setText("‹")
+        prev_templates.setToolTip("Scroll templates left")
+        prev_templates.setFixedSize(28, 38)
+        prev_templates.setStyleSheet("QToolButton { color: #605E5C; background: transparent; border: none; font-size: 24px; } QToolButton:hover { background: #E5E5E5; }")
+        prev_templates.clicked.connect(
+            lambda: cards_scroll.horizontalScrollBar().setValue(
+                cards_scroll.horizontalScrollBar().value() - 178
+            )
+        )
+        cards_row_layout.addWidget(prev_templates)
+        cards_row_layout.addWidget(cards_scroll, 1)
+
+        next_templates = QToolButton()
+        next_templates.setText("›")
+        next_templates.setToolTip("Scroll templates right")
+        next_templates.setFixedSize(28, 38)
+        next_templates.setStyleSheet("QToolButton { color: #605E5C; background: transparent; border: none; font-size: 24px; } QToolButton:hover { background: #E5E5E5; }")
+        next_templates.clicked.connect(
+            lambda: cards_scroll.horizontalScrollBar().setValue(
+                cards_scroll.horizontalScrollBar().value() + 178
+            )
+        )
+        cards_row_layout.addWidget(next_templates)
+
+        def update_template_scroll_buttons(value=0):
+            horizontal = cards_scroll.horizontalScrollBar()
+            prev_templates.setEnabled(value > horizontal.minimum())
+            next_templates.setEnabled(value < horizontal.maximum())
+
+        cards_scroll.horizontalScrollBar().valueChanged.connect(update_template_scroll_buttons)
+        cards_scroll.horizontalScrollBar().rangeChanged.connect(
+            lambda _minimum, maximum: update_template_scroll_buttons(
+                cards_scroll.horizontalScrollBar().value()
+            )
+        )
+        layout.addLayout(cards_row_layout)
 
         sub_rec = QLabel("Recent")
         sub_rec.setStyleSheet("font-size: 14px; font-weight: 600; color: #323130; margin-top: 8px;")
@@ -1867,9 +1964,9 @@ class WinWordMainWindow(QMainWindow):
 
     def _apply_global_styles(self):
         self.setStyleSheet("""
-            QMainWindow { background-color: #E6E6E6; }
+            QMainWindow { background-color: #E8E8E8; }
             QTabWidget {
-                background-color: #F3F2F1;
+                background-color: #F3F3F3;
             }
             QTabWidget::pane {
                 border: 1px solid #E1DFDD;
@@ -1886,7 +1983,7 @@ class WinWordMainWindow(QMainWindow):
             }
             QTabBar::tab:hover { background-color: #1E3F72; }
             QTabBar::tab:selected {
-                background-color: #F3F2F1;
+                background-color: #F3F3F3;
                 color: #2B579A;
                 font-weight: 600;
                 border-bottom: 3px solid #2B579A;
@@ -1966,11 +2063,11 @@ class WinWordMainWindow(QMainWindow):
         self.ribbon.tabBar().setFixedHeight(32)
         self.ribbon.tabBar().setStyleSheet("background-color: #2B579A;")
         self.ribbon.setStyleSheet(
-            "QTabWidget::pane { background: #FFFFFF; border: 0; border-bottom: 1px solid #D2D0CE; }"
+            "QTabWidget::pane { background: #F3F3F3; border: 0; border-bottom: 1px solid #E1DFDD; }"
             "QTabBar::tab { background: transparent; color: #FFFFFF; padding: 6px 12px; border: 0; }"
             "QTabBar::tab:hover { background: #3E6DB5; }"
-            "QTabBar::tab:selected { background: #FFFFFF; color: #2B579A; font-weight: bold; "
-            "border-top-left-radius: 4px; border-top-right-radius: 4px; }"
+            "QTabBar::tab:selected { background: #1E3F72; color: #FFFFFF; font-weight: bold; "
+            "border-bottom: 2px solid #FFFFFF; }"
         )
 
         self.ribbon.addTab(QWidget(), "File")
@@ -2083,11 +2180,11 @@ class WinWordMainWindow(QMainWindow):
 
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setStyleSheet("QScrollArea { background-color: #E6E6E6; border: none; }")
-        self.scroll_area.viewport().setStyleSheet("background-color: #E6E6E6;")
+        self.scroll_area.setStyleSheet("QScrollArea { background-color: #E8E8E8; border: none; }")
+        self.scroll_area.viewport().setStyleSheet("background-color: #E8E8E8;")
 
         canvas_container = QWidget()
-        canvas_container.setStyleSheet("background-color: #E6E6E6;")
+        canvas_container.setStyleSheet("background-color: #E8E8E8;")
         canvas_row = QHBoxLayout(canvas_container)
         canvas_row.setContentsMargins(16, 20, 16, 36)
         canvas_row.setSpacing(6)
@@ -2102,8 +2199,6 @@ class WinWordMainWindow(QMainWindow):
             )
         )
         self.v_ruler.setVisible(self.cb_vruler.isChecked())
-        canvas_row.addWidget(self.v_ruler, 0, Qt.AlignmentFlag.AlignTop)
-
         page_col = QVBoxLayout()
         page_col.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
 
@@ -2147,7 +2242,14 @@ class WinWordMainWindow(QMainWindow):
         self.page_inner.addWidget(self.footer_edit)
 
         page_col.addWidget(self.page_frame)
-        canvas_row.addLayout(page_col, 1)
+        sheet_layout = QHBoxLayout()
+        sheet_layout.setContentsMargins(0, 0, 0, 0)
+        sheet_layout.setSpacing(0)
+        sheet_layout.addWidget(self.v_ruler, 0, Qt.AlignmentFlag.AlignTop)
+        sheet_layout.addLayout(page_col)
+        canvas_row.addStretch(1)
+        canvas_row.addLayout(sheet_layout)
+        canvas_row.addStretch(1)
 
         apply_paper_shadow(self.page_frame)
         self.hf_banner = HeaderFooterModeBanner(self)
@@ -2229,7 +2331,7 @@ class WinWordMainWindow(QMainWindow):
             vb.setStyleSheet(
                 "QToolButton { background: transparent; color: #FFFFFF; border: 0; padding: 2px; }"
                 "QToolButton:hover { background: #3E6DB5; }"
-                "QToolButton:checked { background: #185ABD; border-radius: 2px; }"
+                "QToolButton:checked { background: #1B3B6F; border-radius: 2px; }"
             )
             vb.clicked.connect(
                 lambda _checked=False, selected=mode_name: self.set_document_view_mode(selected)
