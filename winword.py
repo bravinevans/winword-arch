@@ -4788,8 +4788,8 @@ class WinWordMainWindow(QMainWindow):
         layout.setSpacing(4)
 
         g_cr = RibbonGroup("Create")
-        g_cr.add_widget(ribbon_btn("Envelopes", "envelope", "Create Envelope Layout", large=True, slot=lambda: self.editor.textCursor().insertText("«FirstName» «LastName»\n«Company»\n«City»\n")))
-        g_cr.add_widget(ribbon_btn("Labels", "table", "Create Mailing Labels", large=True, slot=self.insert_table_dialog))
+        g_cr.add_widget(ribbon_btn("Envelopes", "envelope", "Create an addressed envelope layout", large=True, slot=self.insert_envelope))
+        g_cr.add_widget(ribbon_btn("Labels", "table", "Create a sheet of mailing labels", large=True, slot=self.insert_labels))
         layout.addWidget(g_cr)
         layout.addWidget(v_sep())
 
@@ -4866,6 +4866,131 @@ class WinWordMainWindow(QMainWindow):
         layout.addWidget(g_finish)
         layout.addStretch()
         return tab
+
+    def insert_envelope(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Envelope Address")
+        form = QFormLayout(dialog)
+        return_address = QTextEdit()
+        return_address.setPlaceholderText("Return address")
+        return_address.setPlainText(
+            self.sec_meta.properties.get("author", "Bravin Evans Kiplagat")
+        )
+        recipient_address = QTextEdit()
+        recipient_address.setPlaceholderText(
+            "Recipient name\nStreet address\nCity, State ZIP"
+        )
+        form.addRow("Return address:", return_address)
+        form.addRow("Recipient:", recipient_address)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = QPushButton("Cancel")
+        insert = QPushButton("Insert Envelope")
+        insert.setDefault(True)
+        buttons.addWidget(cancel)
+        buttons.addWidget(insert)
+        form.addRow(buttons)
+        cancel.clicked.connect(dialog.reject)
+        insert.clicked.connect(dialog.accept)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        def lines_as_html(value: str) -> str:
+            return "<br>".join(
+                html.escape(line.strip()) for line in value.splitlines() if line.strip()
+            )
+
+        sender = lines_as_html(return_address.toPlainText())
+        recipient = lines_as_html(recipient_address.toPlainText()) or (
+            "«FirstName» «LastName»<br>«Address»<br>«City», «State» «PostalCode»"
+        )
+        cursor = self.editor.textCursor()
+        cursor.insertHtml(
+            "<table width='100%' cellspacing='0' cellpadding='16' "
+            "style='border:1px solid #C8C6C4;border-collapse:collapse;'>"
+            "<tr><td width='45%' valign='top' style='height:130px;color:#605E5C;'>"
+            + sender
+            + "</td><td width='55%'></td></tr>"
+            "<tr><td style='height:100px'></td><td valign='middle' "
+            "style='font-size:12pt;font-weight:bold;'>"
+            + recipient
+            + "</td></tr></table><p></p>"
+        )
+        self.editor.setTextCursor(cursor)
+
+    def insert_labels(self):
+        if self.mail_merge.records:
+            addresses = []
+            for record in self.mail_merge.records:
+                parts = [
+                    " ".join(
+                        value for value in (record.get("FirstName", ""), record.get("LastName", ""))
+                        if value.strip()
+                    ),
+                    record.get("Company", ""),
+                    record.get("Address", ""),
+                    " ".join(
+                        value for value in (
+                            record.get("City", ""),
+                            record.get("State", ""),
+                            record.get("PostalCode", record.get("ZIP", "")),
+                        )
+                        if value.strip()
+                    ),
+                ]
+                addresses.append("<br>".join(html.escape(part) for part in parts if part))
+        else:
+            raw_addresses, accepted = QInputDialog.getMultiLineText(
+                self,
+                "Mailing Labels",
+                "Enter one address per line; separate labels with a blank line:",
+            )
+            if not accepted:
+                return
+            addresses = [
+                "<br>".join(html.escape(line.strip()) for line in block.splitlines() if line.strip())
+                for block in raw_addresses.split("\n\n")
+                if block.strip()
+            ]
+        if not addresses:
+            QMessageBox.information(
+                self, "Mailing Labels", "Add recipients or enter at least one address first."
+            )
+            return
+
+        columns, accepted = QInputDialog.getInt(
+            self, "Mailing Labels", "Labels across:", 3, 1, 4
+        )
+        if not accepted:
+            return
+        rows, accepted = QInputDialog.getInt(
+            self, "Mailing Labels", "Labels down:", 8, 1, 12
+        )
+        if not accepted:
+            return
+        total = columns * rows
+        cells = []
+        for index in range(total):
+            content = addresses[index % len(addresses)] if index < len(addresses) else ""
+            cells.append(
+                "<td style='width:"
+                + str(100 // columns)
+                + "%;height:72px;padding:8px;border:1px dashed #8A8886;"
+                "vertical-align:middle;font-size:9pt;'>"
+                + content
+                + "</td>"
+            )
+        table_rows = []
+        for row in range(rows):
+            start = row * columns
+            table_rows.append("<tr>" + "".join(cells[start:start + columns]) + "</tr>")
+        cursor = self.editor.textCursor()
+        cursor.insertHtml(
+            "<table width='100%' cellspacing='0' cellpadding='0'>"
+            + "".join(table_rows)
+            + "</table><p></p>"
+        )
+        self.editor.setTextCursor(cursor)
 
     def _insert_next_merge_field(self):
         flds = self.mail_merge.fields()
@@ -5252,9 +5377,35 @@ class WinWordMainWindow(QMainWindow):
         self.editor.document().setDefaultTextOption(opt)
 
     def _insert_cover_page(self):
-        cur = self.editor.textCursor()
-        cur.movePosition(QTextCursor.MoveOperation.Start)
-        cur.insertText("DOCUMENT TITLE\nSubtitle & Executive Summary\n\nAuthor: Bravin Evans Kiplagat\n\n")
+        title = html.escape(
+            self.sec_meta.properties.get("title") or "Document Title"
+        )
+        author = html.escape(
+            self.sec_meta.properties.get("author") or "Bravin Evans Kiplagat"
+        )
+        date = datetime.date.today().strftime("%B %d, %Y")
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+        cursor.insertHtml(
+            "<table width='100%' cellspacing='0' cellpadding='0'>"
+            "<tr><td style='height:100px;background-color:#2B579A;'></td></tr>"
+            "</table><p><br></p>"
+            "<h1 align='center' style='font-size:30pt;color:#1F3763;'>"
+            + title
+            + "</h1><p align='center' style='font-size:16pt;color:#605E5C;'>"
+            "Executive Summary</p><p><br></p><p><br></p>"
+            "<p align='center' style='font-size:12pt;'>"
+            + author
+            + "<br>"
+            + date
+            + "</p><p><br></p>"
+        )
+        page_break = QTextBlockFormat()
+        page_break.setPageBreakPolicy(
+            QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore
+        )
+        cursor.insertBlock(page_break)
+        self.editor.setTextCursor(cursor)
 
     def _set_para_indent_in(self, left_in=None, right_in=None):
         cur = self.editor.textCursor()
