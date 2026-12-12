@@ -2470,8 +2470,8 @@ class WinWordMainWindow(QMainWindow):
 
         g_ill = RibbonGroup("Illustrations")
         g_ill.add_widget(ribbon_btn("Pictures", "picture", "Insert Picture from Disk", large=True, slot=self.insert_image))
-        g_ill.add_widget(ribbon_btn("Shapes", "shapes", "Insert Callout Box", large=True, slot=self.insert_callout))
-        g_ill.add_widget(ribbon_btn("SmartArt", "smartart", "Insert Architecture Block", large=True, slot=self.insert_callout))
+        g_ill.add_widget(ribbon_btn("Shapes", "shapes", "Insert a labeled shape", large=True, slot=self.insert_shape))
+        g_ill.add_widget(ribbon_btn("SmartArt", "smartart", "Insert an editable diagram", large=True, slot=self.insert_smartart))
         g_ill.add_widget(ribbon_btn("Chart", "chart", "Insert Data Chart", large=True, slot=self.open_chart_dialog))
         layout.addWidget(g_ill)
         layout.addWidget(v_sep())
@@ -3476,7 +3476,9 @@ class WinWordMainWindow(QMainWindow):
                 if img.width() > max_w:
                     img = img.scaledToWidth(max_w, Qt.TransformationMode.SmoothTransformation)
                 res_name = f"img_{datetime.datetime.now().strftime('%H%M%S%f')}"
-                self.editor.document().addResource(QTextDocument.ResourceType.ImageResource, res_name, img)
+                self.editor.document().addResource(
+                    QTextDocument.ResourceType.ImageResource, QUrl(res_name), img
+                )
                 ifmt = QTextImageFormat()
                 ifmt.setName(res_name)
                 ifmt.setWidth(float(img.width()))
@@ -3488,6 +3490,129 @@ class WinWordMainWindow(QMainWindow):
             "<table width='100%' cellpadding='10' style='background-color:#F3F9FD; border-left:4px solid #2B579A;'>"
             "<tr><td><b>Note:</b> Type your callout text here.</td></tr></table><p></p>"
         )
+
+    def insert_shape(self):
+        shape, accepted = QInputDialog.getItem(
+            self,
+            "Insert Shape",
+            "Choose a shape:",
+            ["Rectangle", "Rounded Rectangle", "Ellipse", "Callout"],
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        text, accepted = QInputDialog.getText(
+            self, "Insert Shape", "Shape text:"
+        )
+        if not accepted:
+            return
+
+        image = QImage(640, 200, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(QColor("#2B579A"), 3))
+        painter.setBrush(QColor("#EAF3FB"))
+        bounds = QRectF(8, 8, 624, 184)
+        if shape == "Rounded Rectangle":
+            painter.drawRoundedRect(bounds, 20, 20)
+        elif shape == "Ellipse":
+            painter.drawEllipse(bounds)
+        elif shape == "Callout":
+            painter.drawRoundedRect(QRectF(8, 8, 624, 150), 18, 18)
+            painter.drawLine(110, 158, 82, 192)
+            painter.drawLine(82, 192, 154, 158)
+        else:
+            painter.drawRect(bounds)
+        painter.setPen(QColor("#252423"))
+        painter.setFont(QFont("Segoe UI", 18, QFont.Weight.DemiBold))
+        painter.drawText(QRectF(32, 24, 576, 140), Qt.AlignmentFlag.AlignCenter, text)
+        painter.end()
+
+        resource_name = f"shape_{datetime.datetime.now().strftime('%H%M%S%f')}"
+        self.editor.document().addResource(
+            QTextDocument.ResourceType.ImageResource, QUrl(resource_name), image
+        )
+        image_format = QTextImageFormat()
+        image_format.setName(resource_name)
+        image_format.setWidth(480)
+        image_format.setHeight(150)
+        cursor = self.editor.textCursor()
+        cursor.insertImage(image_format)
+        self.editor.setTextCursor(cursor)
+
+    def insert_smartart(self):
+        diagram, accepted = QInputDialog.getItem(
+            self,
+            "Insert SmartArt",
+            "Choose a diagram layout:",
+            ["Process", "Cycle", "Hierarchy", "Relationship"],
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        defaults = {
+            "Process": "Plan, Design, Build, Review",
+            "Cycle": "Plan, Build, Review, Improve",
+            "Hierarchy": "Architecture, Client, Services, Data",
+            "Relationship": "Input, Process, Output",
+        }
+        values_text, accepted = QInputDialog.getText(
+            self,
+            "Insert SmartArt",
+            "Enter diagram labels, separated by commas:",
+            text=defaults[diagram],
+        )
+        if not accepted:
+            return
+        labels = [value.strip() for value in values_text.split(",") if value.strip()]
+        if not labels:
+            return
+
+        def card(label: str, color: str = "#EAF3FB") -> str:
+            return (
+                "<td style='background-color:"
+                + color
+                + ";border:1px solid #8BB3E8;padding:12px 16px;text-align:center;"
+                "font-weight:bold;color:#252423;'>"
+                + html.escape(label)
+                + "</td>"
+            )
+
+        if diagram == "Hierarchy":
+            root = labels[0]
+            children = labels[1:] or ["Child 1", "Child 2"]
+            top = card(root, "#D5E8FA").replace("<td ", "<td colspan='4' ", 1)
+            child_cells = "".join(card(value) for value in children[:4])
+            diagram_html = (
+                "<table width='100%' cellspacing='6'><tr>"
+                + top
+                + "</tr><tr>"
+                + child_cells
+                + "</tr></table><p></p>"
+            )
+        else:
+            items = []
+            for index, label in enumerate(labels[:6]):
+                color = "#D5E8FA" if index % 2 == 0 else "#EAF3FB"
+                items.append(card(label, color))
+                if index < min(len(labels), 6) - 1:
+                    items.append(
+                        "<td style='border:0;color:#2B579A;font-size:18px;"
+                        "font-weight:bold;padding:0 4px;'>"
+                        + ("↻" if diagram == "Cycle" else "→")
+                        + "</td>"
+                    )
+            diagram_html = (
+                "<table width='100%' cellspacing='4'><tr>"
+                + "".join(items)
+                + "</tr></table><p></p>"
+            )
+        cursor = self.editor.textCursor()
+        cursor.insertHtml(diagram_html)
+        self.editor.setTextCursor(cursor)
 
     def insert_link(self):
         url, ok = QInputDialog.getText(self, "Insert Hyperlink", "URL (https://...):")
