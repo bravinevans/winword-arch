@@ -2846,7 +2846,7 @@ class WinWordMainWindow(QMainWindow):
             ("Read\nMode", "read_mode", "Read Mode"),
             ("Print\nLayout", "print_layout", "Print Layout"),
             ("Web\nLayout", "web_layout", "Web Layout"),
-            ("Draft", "toc", "Draft"),
+            ("Draft", "draft", "Draft"),
         ):
             button = ribbon_btn(
                 label,
@@ -4669,6 +4669,7 @@ class WinWordMainWindow(QMainWindow):
 
         issues: list[tuple[str, list[str]]] = []
         selections = []
+        issue_selections: dict[int, list[QTextEdit.ExtraSelection]] = {}
         for line in result.stdout.splitlines():
             if not line.startswith(("&", "#")):
                 continue
@@ -4676,10 +4677,14 @@ class WinWordMainWindow(QMainWindow):
             if len(parts) < 2:
                 continue
             word = parts[1]
+            if any(existing.casefold() == word.casefold() for existing, _ in issues):
+                continue
             suggestions = []
             if ":" in line:
                 suggestions = [item.strip() for item in line.split(":", 1)[1].split(",") if item.strip()]
+            issue_index = len(issues)
             issues.append((word, suggestions))
+            issue_selections[issue_index] = []
             for match in re.finditer(rf"\b{re.escape(word)}\b", self.editor.toPlainText(), re.IGNORECASE):
                 cursor = QTextCursor(self.editor.document())
                 cursor.setPosition(match.start())
@@ -4691,6 +4696,7 @@ class WinWordMainWindow(QMainWindow):
                 )
                 selection.format.setUnderlineColor(QColor("#B50E0E"))
                 selections.append(selection)
+                issue_selections[issue_index].append(selection)
         if result.returncode and not result.stdout:
             QMessageBox.warning(
                 self, "Spelling & Grammar",
@@ -4729,7 +4735,8 @@ class WinWordMainWindow(QMainWindow):
             item = issue_list.currentItem()
             if item is None:
                 return
-            word, suggestions = issues[item.data(Qt.ItemDataRole.UserRole)]
+            issue_index = item.data(Qt.ItemDataRole.UserRole)
+            word, suggestions = issues[issue_index]
             replacement = suggestions[0] if suggestions else ""
             if suggestions:
                 replacement, accepted = QInputDialog.getItem(
@@ -4748,11 +4755,26 @@ class WinWordMainWindow(QMainWindow):
                     cursor.insertText(replacement)
                 cursor = self.editor.document().find(word, cursor)
             issue_list.takeItem(issue_list.currentRow())
-            self._proofing_selections = []
+            clear_issue_highlights(issue_index)
+
+        def clear_issue_highlights(issue_index: int):
+            removed = {id(selection) for selection in issue_selections[issue_index]}
+            self._proofing_selections = [
+                selection
+                for selection in self._proofing_selections
+                if id(selection) not in removed
+            ]
             self._refresh_mail_merge_field_highlights()
 
+        def ignore_issue():
+            item = issue_list.currentItem()
+            if item is None:
+                return
+            clear_issue_highlights(item.data(Qt.ItemDataRole.UserRole))
+            issue_list.takeItem(issue_list.currentRow())
+
         change_btn.clicked.connect(change_issue)
-        ignore_btn.clicked.connect(lambda: issue_list.takeItem(issue_list.currentRow()))
+        ignore_btn.clicked.connect(ignore_issue)
         close_btn.clicked.connect(dialog.accept)
         dialog.exec()
 

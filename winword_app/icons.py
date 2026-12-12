@@ -61,6 +61,8 @@ _SVGS: dict[str, str] = {
     "read_mode": '<path d="M3 6c3-1 6-1 9 1 3-2 6-2 9-1v12c-3-1-6-1-9 1-3-2-6-2-9-1z" fill="none" stroke="{c}" stroke-width="1.5"/><path d="M12 7v12" stroke="{c}" stroke-width="1.5"/>',
     "print_layout": '<rect x="5" y="3" width="14" height="18" rx="1.2" fill="none" stroke="{c}" stroke-width="1.6"/><path d="M8 7h8M8 11h8M8 15h5" stroke="{c}" stroke-width="1.4" stroke-linecap="round"/>',
     "web_layout": '<circle cx="12" cy="12" r="8" fill="none" stroke="{c}" stroke-width="1.5"/><ellipse cx="12" cy="12" rx="3.5" ry="8" fill="none" stroke="{c}" stroke-width="1.3"/><path d="M4 12h16" stroke="{c}" stroke-width="1.3"/>',
+    "draft": '<path d="M5 4h14v16H5z" fill="none" stroke="{c}" stroke-width="1.6"/><path d="M8 8h8M8 11h8M8 14h5M8 17h4" stroke="{c}" stroke-width="1.4" stroke-linecap="round"/>',
+    "document": '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="{c}" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v5h5M9 12h6M9 15h6M9 18h4" stroke="{c}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
     "focus": '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round"/>',
     "dark_mode": '<path d="M15.5 4.5A8 8 0 1 0 19.5 16 6.5 6.5 0 0 1 15.5 4.5z" fill="none" stroke="{c}" stroke-width="1.6"/>',
     "one_page": '<rect x="6" y="3" width="12" height="18" rx="1.2" fill="none" stroke="{c}" stroke-width="1.6"/><path d="M9 8h6M9 12h6" stroke="{c}" stroke-width="1.4"/>',
