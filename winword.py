@@ -255,6 +255,7 @@ class PaginatedPageFrame(QFrame):
         self.border_hex = "#C8C6C4"
         self.border_style = "None"
         self.watermark_text = ""
+        self.view_mode = "Print Layout"
         self.setFixedWidth(page_width_px)
         self.setMinimumHeight(page_height_px)
         self._apply_frame_style()
@@ -280,6 +281,8 @@ class PaginatedPageFrame(QFrame):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        if self.view_mode in ("Web Layout", "Draft"):
+            return
         painter = QPainter(self)
         h = self.height()
         ph = max(200, self.page_height_px)
@@ -1798,6 +1801,11 @@ class WinWordMainWindow(QMainWindow):
         self._split_editor: DocumentEditorPane | None = None
         self._focus_mode = False
         self._focus_was_maximized = False
+        self._focus_was_dark_page = False
+        self._document_view_mode = "Print Layout"
+        self.status_view_buttons: dict[str, QToolButton] = {}
+        self.ribbon_view_buttons: dict[str, QToolButton] = {}
+        self._ui_ready = False
         self._ribbon_collapsed = False
         self._started_at = datetime.datetime.now()
         self._mf_cycle = 0
@@ -2064,7 +2072,13 @@ class WinWordMainWindow(QMainWindow):
         self.nav_pane.hide()
         self.splitter.addWidget(self.nav_pane)
 
-        self.cb_ruler.toggled.connect(self.h_ruler.setVisible)
+        self.cb_ruler.toggled.connect(
+            lambda visible: self.h_ruler.setVisible(
+                visible
+                and self._document_view_mode == "Print Layout"
+                and not self._focus_mode
+            )
+        )
         self.cb_nav.toggled.connect(self.nav_pane.setVisible)
 
         self.scroll_area = QScrollArea()
@@ -2080,7 +2094,13 @@ class WinWordMainWindow(QMainWindow):
 
         self.v_ruler = VerticalRulerWidget()
         self.v_ruler.hide()
-        self.cb_vruler.toggled.connect(self.v_ruler.setVisible)
+        self.cb_vruler.toggled.connect(
+            lambda visible: self.v_ruler.setVisible(
+                visible
+                and self._document_view_mode == "Print Layout"
+                and not self._focus_mode
+            )
+        )
         self.v_ruler.setVisible(self.cb_vruler.isChecked())
         canvas_row.addWidget(self.v_ruler, 0, Qt.AlignmentFlag.AlignTop)
 
@@ -2192,10 +2212,10 @@ class WinWordMainWindow(QMainWindow):
 
         self.status_view_group = QButtonGroup(self)
         self.status_view_group.setExclusive(True)
-        for mode_svg, mode_tip, mode_fn in [
-            ("read_mode", "Read Mode", lambda: self.toggle_focus_mode()),
-            ("print_layout", "Print Layout", lambda: self.set_zoom(100)),
-            ("web_layout", "Web Layout", lambda: self.toggle_paper_size()),
+        for mode_name, mode_svg, mode_tip in [
+            ("Read Mode", "read_mode", "Read Mode"),
+            ("Print Layout", "print_layout", "Print Layout"),
+            ("Web Layout", "web_layout", "Web Layout"),
         ]:
             vb = QToolButton()
             vb.setIcon(fluent_icon(mode_svg, "#FFFFFF", 16))
@@ -2203,14 +2223,17 @@ class WinWordMainWindow(QMainWindow):
             vb.setToolTip(mode_tip)
             vb.setFixedSize(28, 22)
             vb.setCheckable(True)
-            vb.setChecked(mode_svg == "print_layout")
+            vb.setChecked(mode_name == self._document_view_mode)
             self.status_view_group.addButton(vb)
+            self.status_view_buttons[mode_name] = vb
             vb.setStyleSheet(
                 "QToolButton { background: transparent; color: #FFFFFF; border: 0; padding: 2px; }"
                 "QToolButton:hover { background: #3E6DB5; }"
                 "QToolButton:checked { background: #185ABD; border-radius: 2px; }"
             )
-            vb.clicked.connect(mode_fn)
+            vb.clicked.connect(
+                lambda _checked=False, selected=mode_name: self.set_document_view_mode(selected)
+            )
             self.statusBar().addPermanentWidget(vb)
 
         z_minus = QToolButton()
@@ -2234,6 +2257,7 @@ class WinWordMainWindow(QMainWindow):
         zl.addWidget(self.zoom_lbl)
 
         self.status_bar.addPermanentWidget(zoom_widget)
+        self._ui_ready = True
 
     def _on_ribbon_tab_changed(self, idx: int):
         if idx == 0:
@@ -2245,8 +2269,47 @@ class WinWordMainWindow(QMainWindow):
 
     def _set_editing_mode(self, mode: str):
         protected = bool(self.sec_meta.properties.get("restrict_editing"))
-        self.editor.setReadOnly(protected or mode == "Viewing")
+        self.editor.setReadOnly(
+            protected or mode == "Viewing" or self._document_view_mode == "Read Mode"
+        )
         self.status_bar.showMessage(f"Mode: {mode}", 2000)
+
+    def set_document_view_mode(self, mode: str):
+        if mode not in ("Read Mode", "Print Layout", "Web Layout", "Draft"):
+            raise ValueError(f"Unknown document view mode: {mode}")
+        if mode == self._document_view_mode:
+            return
+
+        self._document_view_mode = mode
+        read_mode = mode == "Read Mode"
+        self.page_frame.view_mode = mode
+        self.ribbon.setVisible(not read_mode and not self._focus_mode)
+        self.h_ruler.setVisible(
+            not read_mode and mode == "Print Layout" and self.cb_ruler.isChecked()
+        )
+        self.v_ruler.setVisible(
+            not read_mode and mode == "Print Layout" and self.cb_vruler.isChecked()
+        )
+        self.header_edit.setVisible(mode == "Print Layout")
+        self.footer_edit.setVisible(mode == "Print Layout")
+        self.nav_pane.setVisible(
+            not read_mode and self.cb_nav.isChecked()
+        )
+        protected = bool(self.sec_meta.properties.get("restrict_editing"))
+        self.editor.setReadOnly(
+            read_mode or protected or self.ribbon_mode_cb.currentText() == "Viewing"
+        )
+        for selected_mode, button in self.ribbon_view_buttons.items():
+            button.setChecked(selected_mode == mode)
+        for selected_mode, button in self.status_view_buttons.items():
+            button.setChecked(selected_mode == mode)
+        self._sync_page_geometry()
+        self.status_bar.showMessage(f"View: {mode}", 2000)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._ui_ready and self._document_view_mode == "Web Layout":
+            QTimer.singleShot(0, self._sync_page_geometry)
 
     def _share_document(self):
         if not self.current_file:
@@ -2279,6 +2342,12 @@ class WinWordMainWindow(QMainWindow):
             return
         if event.key() == Qt.Key.Key_Escape and self._focus_mode:
             self.toggle_focus_mode()
+            return
+        if (
+            event.key() == Qt.Key.Key_Escape
+            and self._document_view_mode == "Read Mode"
+        ):
+            self.set_document_view_mode("Print Layout")
             return
         super().keyPressEvent(event)
 
@@ -2458,7 +2527,7 @@ class WinWordMainWindow(QMainWindow):
 
         g_pages = RibbonGroup("Pages")
         g_pages.add_widget(ribbon_btn("Cover\nPage", "cover_page", "Insert Formatted Cover Page", large=True, slot=self._insert_cover_page))
-        g_pages.add_widget(ribbon_btn("Blank\nPage", "blank_page", "Insert Blank Page", large=True, slot=self.insert_page_break))
+        g_pages.add_widget(ribbon_btn("Blank\nPage", "blank_page", "Insert a blank page at the cursor", large=True, slot=self.insert_blank_page))
         g_pages.add_widget(ribbon_btn("Page\nBreak", "page_break", "Insert Page Break (Ctrl+Enter)", large=True, slot=self.insert_page_break))
         layout.addWidget(g_pages)
         layout.addWidget(v_sep())
@@ -2771,11 +2840,28 @@ class WinWordMainWindow(QMainWindow):
         layout.setSpacing(4)
 
         g_views = RibbonGroup("Views")
-        g_views.add_widget(ribbon_btn("Read\nMode", "read_mode", "Distraction-Free Read Mode", large=True, slot=self.toggle_focus_mode))
-        b_pl = ribbon_btn("Print\nLayout", "print_layout", "Standard Print Layout", large=True, checkable=True, slot=lambda: self.set_zoom(100))
-        b_pl.setChecked(True)
-        g_views.add_widget(b_pl)
-        g_views.add_widget(ribbon_btn("Web\nLayout", "web_layout", "Wide Web Layout", large=True, slot=self.toggle_paper_size))
+        self.ribbon_view_group = QButtonGroup(tab)
+        self.ribbon_view_group.setExclusive(True)
+        for label, icon, mode in (
+            ("Read\nMode", "read_mode", "Read Mode"),
+            ("Print\nLayout", "print_layout", "Print Layout"),
+            ("Web\nLayout", "web_layout", "Web Layout"),
+            ("Draft", "toc", "Draft"),
+        ):
+            button = ribbon_btn(
+                label,
+                icon,
+                f"Switch to {mode}",
+                large=True,
+                checkable=True,
+            )
+            button.setChecked(mode == self._document_view_mode)
+            self.ribbon_view_group.addButton(button)
+            self.ribbon_view_buttons[mode] = button
+            button.clicked.connect(
+                lambda _checked=False, selected=mode: self.set_document_view_mode(selected)
+            )
+            g_views.add_widget(button)
         self.btn_split_view = ribbon_btn("Split", "columns", "Split the document editor into two synchronized views", large=True, checkable=True, slot=self.toggle_split_view)
         g_views.add_widget(self.btn_split_view)
         layout.addWidget(g_views)
@@ -2794,11 +2880,23 @@ class WinWordMainWindow(QMainWindow):
         chk_r = QCheckBox("Ruler")
         self.cb_ruler = chk_r
         chk_r.setChecked(True)
-        chk_r.toggled.connect(lambda v: self.h_ruler.setVisible(v))
+        chk_r.toggled.connect(
+            lambda visible: self.h_ruler.setVisible(
+                visible
+                and self._document_view_mode == "Print Layout"
+                and not self._focus_mode
+            )
+        )
         chk_vr = QCheckBox("Vertical Ruler")
         self.cb_vruler = chk_vr
         chk_vr.setChecked(True)
-        chk_vr.toggled.connect(lambda v: self.v_ruler.setVisible(v))
+        chk_vr.toggled.connect(
+            lambda visible: self.v_ruler.setVisible(
+                visible
+                and self._document_view_mode == "Print Layout"
+                and not self._focus_mode
+            )
+        )
         chk_g = QCheckBox("Gridlines")
         self.cb_grid = chk_g
         chk_g.toggled.connect(lambda _: self.toggle_gridlines_overlay())
@@ -3426,11 +3524,23 @@ class WinWordMainWindow(QMainWindow):
         bfmt = QTextBlockFormat()
         bfmt.setPageBreakPolicy(QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore)
         cursor.insertBlock(bfmt)
+        self.editor.setTextCursor(cursor)
+
+    def insert_blank_page(self):
+        cursor = self.editor.textCursor()
+        page_break = QTextBlockFormat()
+        page_break.setPageBreakPolicy(
+            QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore
+        )
+        cursor.insertBlock(page_break)
+        cursor.insertBlock(page_break)
+        self.editor.setTextCursor(cursor)
 
     def insert_column_break(self):
         cursor = self.editor.textCursor()
         cursor.insertBlock()
         cursor.insertText("\u200b")
+        self.editor.setTextCursor(cursor)
         self.status_bar.showMessage("Column break inserted.", 2500)
 
     def insert_section_break(self):
@@ -3441,6 +3551,7 @@ class WinWordMainWindow(QMainWindow):
             QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore
         )
         cursor.insertBlock(block_format)
+        self.editor.setTextCursor(cursor)
 
     def set_line_numbers_enabled(self, enabled: bool):
         self._line_numbers_enabled = enabled
@@ -3761,8 +3872,15 @@ class WinWordMainWindow(QMainWindow):
         self.page_frame.page_width_px = self.page_width_px
         self.page_frame.page_height_px = self.page_height_px
         scale = self.zoom_percent / 100.0
-        self.page_frame.setFixedWidth(int(self.page_width_px * scale))
-        scaled_margin = int(round(self.margin_px * scale))
+        page_width = int(self.page_width_px * scale)
+        if self._document_view_mode == "Web Layout":
+            page_width = max(page_width, self.scroll_area.viewport().width() - 40)
+            scaled_margin = max(18, int(round(24 * scale)))
+        elif self._document_view_mode == "Draft":
+            scaled_margin = max(24, int(round(36 * scale)))
+        else:
+            scaled_margin = int(round(self.margin_px * scale))
+        self.page_frame.setFixedWidth(page_width)
         self.page_inner.setContentsMargins(
             scaled_margin,
             scaled_margin // 2,
@@ -3875,6 +3993,9 @@ class WinWordMainWindow(QMainWindow):
         self._focus_mode = not self._focus_mode
         if self._focus_mode:
             self._focus_was_maximized = self.isMaximized()
+            self._focus_was_dark_page = self.dark_page
+            if not self.dark_page:
+                self.toggle_dark_canvas()
             self.showFullScreen()
             self.office_title_bar.hide()
             self.ribbon.hide()
@@ -3884,10 +4005,16 @@ class WinWordMainWindow(QMainWindow):
         else:
             self.showMaximized() if self._focus_was_maximized else self.showNormal()
             self.office_title_bar.show()
-            self.ribbon.show()
-            self.h_ruler.setVisible(self.cb_ruler.isChecked())
-            self.v_ruler.setVisible(self.cb_vruler.isChecked())
+            self.ribbon.setVisible(self._document_view_mode != "Read Mode")
+            self.h_ruler.setVisible(
+                self._document_view_mode == "Print Layout" and self.cb_ruler.isChecked()
+            )
+            self.v_ruler.setVisible(
+                self._document_view_mode == "Print Layout" and self.cb_vruler.isChecked()
+            )
             self.status_bar.show()
+            if self.dark_page != self._focus_was_dark_page:
+                self.toggle_dark_canvas()
 
     def toggle_split_view(self, checked: bool | None = None):
         enable = not self._split_view_enabled if checked is None else checked
