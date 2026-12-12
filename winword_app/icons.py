@@ -106,7 +106,8 @@ def fluent_icon(name: str, color: str = "#2B579A", size: int = 20) -> QIcon:
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        f = QFont("Segoe UI", max(8, int(size * 0.62)))
+        family = "Georgia" if name in {"bold", "italic", "underline"} else "Segoe UI"
+        f = QFont(family, max(8, int(size * 0.62)))
         f.setBold(is_b)
         f.setItalic(is_i)
         f.setUnderline(is_u)
