@@ -31,7 +31,7 @@ import json
 import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QPoint, QRect, QRectF, QTimer, QUrl, QEvent, QObject
+from PyQt6.QtCore import Qt, QSize, QPoint, QRect, QRectF, QTimer, QUrl, QEvent, QObject, QSettings
 from PyQt6.QtGui import (
     QAction, QFont, QColor, QTextCharFormat, QTextImageFormat,
     QTextBlockFormat, QTextListFormat, QTextCursor, QTextTableFormat,
@@ -43,7 +43,7 @@ from PyQt6.QtWidgets import (
     QTabWidget, QToolButton, QPushButton, QLabel, QComboBox, QSpinBox,
     QFrame, QTextEdit, QScrollArea, QStatusBar, QSlider, QFileDialog,
     QColorDialog, QInputDialog, QMessageBox, QDialog,
-    QGridLayout, QFormLayout, QLineEdit, QCheckBox, QSplitter, QListWidget,
+    QGridLayout, QFormLayout, QLineEdit, QCheckBox, QSplitter, QListWidget, QButtonGroup,
     QListWidgetItem, QStackedLayout, QStackedWidget, QBoxLayout
 )
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
@@ -912,7 +912,7 @@ class BackstagePanel(QWidget):
 
     def _template_card(self, title: str, subtitle: str, icon_txt: str, callback) -> QPushButton:
         card = QPushButton()
-        card.setFixedSize(136, 168)
+        card.setFixedSize(164, 190)
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         card.setStyleSheet("""
             QPushButton {
@@ -933,10 +933,12 @@ class BackstagePanel(QWidget):
         vl.addWidget(preview)
 
         lbl_t = QLabel(title)
+        lbl_t.setWordWrap(True)
         lbl_t.setStyleSheet("color: #252423; font-weight: 600; font-size: 12px; background: transparent;")
         vl.addWidget(lbl_t)
 
         lbl_s = QLabel(subtitle)
+        lbl_s.setWordWrap(True)
         lbl_s.setStyleSheet("color: #605E5C; font-size: 10px; background: transparent;")
         vl.addWidget(lbl_s)
 
@@ -994,18 +996,27 @@ class BackstagePanel(QWidget):
         sub_new.setStyleSheet("font-size: 14px; font-weight: 600; color: #323130;")
         layout.addWidget(sub_new)
 
-        cards_row = QHBoxLayout()
+        cards_container = QWidget()
+        cards_row = QHBoxLayout(cards_container)
+        cards_row.setContentsMargins(0, 0, 0, 0)
         cards_row.setSpacing(14)
         cards_row.addWidget(self._template_card("Blank document", "Standard Letter", "blank_doc", self._bs_new_blank))
-        cards_row.addWidget(self._template_card("Single spaced", "Simple blank page", "blank_doc", lambda: self._bs_template("single")))
-        cards_row.addWidget(self._template_card("Sample Spec", "Architecture layout", "spec_doc", self._bs_sample))
+        cards_row.addWidget(self._template_card("Single spaced (blank)", "Simple blank page", "blank_doc", lambda: self._bs_template("single")))
+        cards_row.addWidget(self._template_card("Sample Architecture Spec", "Architecture layout", "spec_doc", self._bs_sample))
         cards_row.addWidget(self._template_card("Executive Technical Report", "Executive summary", "report_doc", lambda: self._bs_template("report")))
         cards_row.addWidget(self._template_card("Modern Chronological Resume", "Clean CV layout", "resume_doc", lambda: self._bs_template("resume")))
         cards_row.addWidget(self._template_card("APA 7th Research Paper", "Academic paper", "report_doc", lambda: self._bs_template("apa")))
         cards_row.addWidget(self._template_card("Business Cover Letter", "Professional letter", "report_doc", lambda: self._bs_template("cover_letter")))
         cards_row.addWidget(self._template_card("Meeting Notes", "Agenda & actions", "notes_doc", lambda: self._bs_template("notes")))
         cards_row.addStretch()
-        layout.addLayout(cards_row)
+        cards_scroll = QScrollArea()
+        cards_scroll.setWidgetResizable(True)
+        cards_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        cards_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        cards_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        cards_scroll.setFixedHeight(205)
+        cards_scroll.setWidget(cards_container)
+        layout.addWidget(cards_scroll)
 
         sub_rec = QLabel("Recent")
         sub_rec.setStyleSheet("font-size: 14px; font-weight: 600; color: #323130; margin-top: 8px;")
@@ -1036,8 +1047,8 @@ class BackstagePanel(QWidget):
         grid.setSpacing(14)
         items = [
             ("Blank document", "Empty 8.5 × 11 in page", "blank_doc", self._bs_new_blank),
-            ("Single spaced", "Simple blank page", "blank_doc", lambda: self._bs_template("single")),
-            ("Sample Spec", "Multi-section verification doc", "spec_doc", self._bs_sample),
+            ("Single spaced (blank)", "Simple blank page", "blank_doc", lambda: self._bs_template("single")),
+            ("Sample Architecture Spec", "Multi-section verification doc", "spec_doc", self._bs_sample),
             ("Executive Technical Report", "Structured engineering report", "report_doc", lambda: self._bs_template("report")),
             ("Modern Chronological Resume", "Curriculum Vitae template", "resume_doc", lambda: self._bs_template("resume")),
             ("APA 7th Research Paper", "Academic paper structure", "report_doc", lambda: self._bs_template("apa")),
@@ -1501,6 +1512,9 @@ class WinWordMainWindow(QMainWindow):
         self._last_ribbon_idx = 1
         self._is_dirty = False
         self._last_zoom_applied = 100
+        self._document_style = str(
+            QSettings("Bravin Evans", "WinWord Desktop").value("defaultDocumentStyle", "Office")
+        )
 
         self.setWindowTitle("Document1 - Word")
         self.setMinimumSize(840, 600)
@@ -1549,7 +1563,7 @@ class WinWordMainWindow(QMainWindow):
                 font-weight: 600;
                 border-bottom: 3px solid #2B579A;
             }
-            QComboBox, QSpinBox {
+            QComboBox, QSpinBox, QDoubleSpinBox {
                 background: #FFFFFF;
                 border: 1px solid #8A8886;
                 border-radius: 2px;
@@ -1558,7 +1572,7 @@ class WinWordMainWindow(QMainWindow):
                 font-size: 11px;
                 min-height: 20px;
             }
-            QComboBox:hover, QSpinBox:hover { border: 1px solid #2B579A; }
+            QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border: 1px solid #2B579A; }
             QCheckBox { color: #252423; font-size: 11px; spacing: 6px; background: transparent; }
             QStatusBar { background-color: #2B579A; color: #FFFFFF; font-size: 11px; }
             QStatusBar QLabel { color: #FFFFFF; padding: 0 8px; }
@@ -1619,11 +1633,15 @@ class WinWordMainWindow(QMainWindow):
 
         # Ribbon tabs (index 0 triggers Backstage overlay)
         self.ribbon = QTabWidget()
-        self.ribbon.setFixedHeight(108)
+        self.ribbon.setFixedHeight(138)
+        self.ribbon.tabBar().setFixedHeight(32)
         self.ribbon.tabBar().setStyleSheet("background-color: #2B579A;")
         self.ribbon.setStyleSheet(
-            "QTabWidget::pane { background: #FFFFFF; border: 0; border-bottom: 1px solid #E1DFDD; }"
-            "QTabBar::tab:first { background: #185ABD; color: #FFFFFF; border-radius: 4px; }"
+            "QTabWidget::pane { background: #FFFFFF; border: 0; border-bottom: 1px solid #D2D0CE; }"
+            "QTabBar::tab { background: transparent; color: #FFFFFF; padding: 6px 12px; border: 0; }"
+            "QTabBar::tab:hover { background: #3E6DB5; }"
+            "QTabBar::tab:selected { background: #FFFFFF; color: #2B579A; font-weight: bold; "
+            "border-top-left-radius: 4px; border-top-right-radius: 4px; }"
         )
 
         self.ribbon.addTab(QWidget(), "File")
@@ -1645,9 +1663,9 @@ class WinWordMainWindow(QMainWindow):
         self.header_footer_idx = self.ribbon.addTab(self._build_header_footer_tab(), "Header & Footer")
         self.ribbon.setTabVisible(self.table_design_idx, False)
         self.ribbon.setTabVisible(self.header_footer_idx, False)
-        self.ribbon.tabBar().setTabTextColor(self.table_design_idx, QColor("#70AD47"))
-        self.ribbon.tabBar().setTabTextColor(self.table_layout_idx, QColor("#70AD47"))
-        self.ribbon.tabBar().setTabTextColor(self.header_footer_idx, QColor("#70AD47"))
+        self.ribbon.tabBar().setTabTextColor(self.table_design_idx, QColor("#185ABD"))
+        self.ribbon.tabBar().setTabTextColor(self.table_layout_idx, QColor("#185ABD"))
+        self.ribbon.tabBar().setTabTextColor(self.header_footer_idx, QColor("#107C41"))
         self.ribbon.setCurrentIndex(1)
         self.ribbon.currentChanged.connect(self._on_ribbon_tab_changed)
         ribbon_actions = QWidget()
@@ -1655,9 +1673,19 @@ class WinWordMainWindow(QMainWindow):
         actions_layout.setContentsMargins(2, 0, 6, 0)
         actions_layout.setSpacing(4)
         self.ribbon_comments_btn = QPushButton("Comments")
+        self.ribbon_comments_btn.setIcon(fluent_icon("comment", "#2B579A", 16))
+        self.ribbon_comments_btn.setIconSize(QSize(16, 16))
         self.ribbon_comments_btn.clicked.connect(self.toggle_comments_dock)
+        self.ribbon_comments_btn.setStyleSheet(
+            "QPushButton { background: #FFFFFF; color: #252423; border: 0; border-radius: 4px; padding: 5px 10px; }"
+            "QPushButton:hover { background: #EDF4FC; }"
+        )
         self.ribbon_mode_cb = QComboBox()
         self.ribbon_mode_cb.addItems(["Editing", "Reviewing", "Viewing"])
+        self.ribbon_mode_cb.setStyleSheet(
+            "QComboBox { background: #FFFFFF; color: #252423; border: 0; border-radius: 4px; padding: 4px 8px; }"
+            "QComboBox::drop-down { border: 0; }"
+        )
         self.ribbon_mode_cb.currentTextChanged.connect(self._set_editing_mode)
         self.ribbon_share_btn = QPushButton("Share")
         self.ribbon_share_btn.clicked.connect(self._share_document)
@@ -1667,6 +1695,10 @@ class WinWordMainWindow(QMainWindow):
         self.ribbon_toggle_btn = QToolButton()
         self.ribbon_toggle_btn.setText("^")
         self.ribbon_toggle_btn.setToolTip("Collapse or pin the ribbon")
+        self.ribbon_toggle_btn.setStyleSheet(
+            "QToolButton { background: transparent; color: #FFFFFF; border: 0; font-size: 15px; padding: 4px; }"
+            "QToolButton:hover { background: #3E6DB5; }"
+        )
         self.ribbon_toggle_btn.clicked.connect(self.toggle_ribbon_collapse)
         actions_layout.addWidget(self.ribbon_comments_btn)
         actions_layout.addWidget(self.ribbon_mode_cb)
@@ -1728,6 +1760,7 @@ class WinWordMainWindow(QMainWindow):
         self.v_ruler = VerticalRulerWidget()
         self.v_ruler.hide()
         self.cb_vruler.toggled.connect(self.v_ruler.setVisible)
+        self.v_ruler.setVisible(self.cb_vruler.isChecked())
         canvas_row.addWidget(self.v_ruler, 0, Qt.AlignmentFlag.AlignTop)
 
         page_col = QVBoxLayout()
@@ -1835,17 +1868,26 @@ class WinWordMainWindow(QMainWindow):
         self.zoom_slider.valueChanged.connect(self.set_zoom)
         zl.addWidget(self.zoom_slider)
 
-        from PyQt6.QtCore import QSize
+        self.status_view_group = QButtonGroup(self)
+        self.status_view_group.setExclusive(True)
         for mode_svg, mode_tip, mode_fn in [
             ("read_mode", "Read Mode", lambda: self.toggle_focus_mode()),
             ("print_layout", "Print Layout", lambda: self.set_zoom(100)),
             ("web_layout", "Web Layout", lambda: self.toggle_paper_size()),
         ]:
             vb = QToolButton()
-            vb.setIcon(fluent_icon(mode_svg, "#FFFFFF", 14))
-            vb.setIconSize(QSize(14, 14))
+            vb.setIcon(fluent_icon(mode_svg, "#FFFFFF", 16))
+            vb.setIconSize(QSize(16, 16))
             vb.setToolTip(mode_tip)
-            vb.setStyleSheet("QToolButton { border: none; padding: 2px 5px; } QToolButton:hover { background: #E1DFDD; }")
+            vb.setFixedSize(28, 22)
+            vb.setCheckable(True)
+            vb.setChecked(mode_svg == "print_layout")
+            self.status_view_group.addButton(vb)
+            vb.setStyleSheet(
+                "QToolButton { background: transparent; color: #FFFFFF; border: 0; padding: 2px; }"
+                "QToolButton:hover { background: #3E6DB5; }"
+                "QToolButton:checked { background: #185ABD; border-radius: 2px; }"
+            )
             vb.clicked.connect(mode_fn)
             self.statusBar().addPermanentWidget(vb)
 
@@ -1893,7 +1935,7 @@ class WinWordMainWindow(QMainWindow):
 
     def toggle_ribbon_collapse(self):
         self._ribbon_collapsed = not self._ribbon_collapsed
-        self.ribbon.setFixedHeight(34 if self._ribbon_collapsed else 108)
+        self.ribbon.setFixedHeight(34 if self._ribbon_collapsed else 138)
         self.ribbon_toggle_btn.setText("📌" if self._ribbon_collapsed else "^")
 
     def open_backstage(self, page_idx: int = 0):
@@ -2121,26 +2163,56 @@ class WinWordMainWindow(QMainWindow):
         sl = QHBoxLayout(strip)
         sl.setContentsMargins(4, 3, 4, 3)
         sl.setSpacing(5)
-        for tname, accent in [
-            ("Office", "#2B579A"),
-            ("Facet", "#217346"),
-            ("Integral", "#1F4E79"),
-            ("Ion", "#80397B"),
-            ("Slice", "#D24726"),
+        for tname, colors in [
+            ("Office", ("#2B579A", "#217346", "#D24726")),
+            ("Facet", ("#217346", "#70AD47", "#A5A5A5")),
+            ("Integral", ("#1F4E79", "#5B9BD5", "#ED7D31")),
+            ("Ion", ("#80397B", "#4BACC6", "#F79646")),
+            ("Slice", ("#D24726", "#FFC000", "#70AD47")),
+            ("Minimalist", ("#323130", "#8A8886", "#C8C6C4")),
         ]:
-            b = QToolButton()
-            b.setText(f"Aa\n{tname}")
-            b.setFixedSize(64, 54)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(
-                f"QToolButton {{ background: #FAFAFA; border: 1px solid #E1DFDD; border-top: 4px solid {accent}; "
-                f"border-radius: 2px; font-size: 11px; font-weight: bold; color: {accent}; }}"
-                f"QToolButton:hover {{ background: #EDF4FC; border: 1px solid {accent}; border-top: 4px solid {accent}; }}"
+            accent, heading_color, third_color = colors
+            card = QPushButton()
+            card.setFixedSize(84, 64)
+            card.setCursor(Qt.CursorShape.PointingHandCursor)
+            card.setStyleSheet(
+                "QPushButton { background: #FFFFFF; border: 1px solid #D2D0CE; border-radius: 2px; padding: 2px; }"
+                "QPushButton:hover { background: #EDF4FC; border: 1px solid #2B579A; }"
             )
-            b.clicked.connect(lambda _, n=tname: self.apply_document_theme(n))
-            sl.addWidget(b)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(4, 3, 4, 3)
+            card_layout.setSpacing(1)
+            title_label = QLabel("Title")
+            title_label.setStyleSheet(f"color: {accent}; font-size: 9px; font-weight: bold; background: transparent;")
+            heading_label = QLabel("Heading")
+            heading_label.setStyleSheet(f"color: {heading_color}; font-size: 9px; background: transparent;")
+            palette = QWidget()
+            palette_layout = QHBoxLayout(palette)
+            palette_layout.setContentsMargins(0, 0, 0, 0)
+            palette_layout.setSpacing(0)
+            for color in (accent, heading_color, third_color):
+                swatch = QLabel()
+                swatch.setFixedHeight(5)
+                swatch.setStyleSheet(f"background: {color};")
+                palette_layout.addWidget(swatch)
+            card_layout.addWidget(title_label)
+            card_layout.addWidget(heading_label)
+            card_layout.addWidget(palette)
+            card.clicked.connect(lambda _, n=tname: self.apply_document_theme(n))
+            sl.addWidget(card)
         g_fmt.add_widget(strip)
         layout.addWidget(g_fmt)
+        layout.addWidget(v_sep())
+
+        g_options = RibbonGroup("Themes")
+        for label, icon, tip, action in [
+            ("Colors", "fontcolor", "Choose a document color theme", self._choose_document_colors),
+            ("Fonts", "font", "Choose document fonts", self.open_font_dialog),
+            ("Paragraph\nSpacing", "line_spacing", "Adjust paragraph spacing", self.open_paragraph_dialog),
+            ("Set as\nDefault", "save", "Save the current document style as default", self._set_default_document_style),
+        ]:
+            g_options.add_widget(ribbon_btn(label, icon, tip, large=True, slot=action))
+        layout.addWidget(g_options)
         layout.addWidget(v_sep())
 
         g_bg = RibbonGroup("Page Background")
@@ -2179,7 +2251,7 @@ class WinWordMainWindow(QMainWindow):
         sb_il.setRange(0.0, 4.0)
         sb_il.setSingleStep(0.1)
         sb_il.setSuffix('"')
-        sb_il.setFixedSize(64, 22)
+        sb_il.setFixedSize(68, 24)
         sb_il.valueChanged.connect(lambda v: self._set_para_indent_in(left_in=v))
         r_il.addWidget(sb_il)
         ind_col.addLayout(r_il)
@@ -2190,7 +2262,7 @@ class WinWordMainWindow(QMainWindow):
         sb_ir.setRange(0.0, 4.0)
         sb_ir.setSingleStep(0.1)
         sb_ir.setSuffix('"')
-        sb_ir.setFixedSize(64, 22)
+        sb_ir.setFixedSize(68, 24)
         sb_ir.valueChanged.connect(lambda v: self._set_para_indent_in(right_in=v))
         r_ir.addWidget(sb_ir)
         ind_col.addLayout(r_ir)
@@ -2204,7 +2276,7 @@ class WinWordMainWindow(QMainWindow):
         sb_bef = QSpinBox()
         sb_bef.setRange(0, 72)
         sb_bef.setSuffix(" pt")
-        sb_bef.setFixedSize(64, 22)
+        sb_bef.setFixedSize(68, 24)
         sb_bef.valueChanged.connect(lambda v: self._set_para_spacing_pt(before_pt=v))
         r_sb.addWidget(sb_bef)
         sp_col.addLayout(r_sb)
@@ -2215,13 +2287,20 @@ class WinWordMainWindow(QMainWindow):
         sb_aft.setRange(0, 72)
         sb_aft.setValue(8)
         sb_aft.setSuffix(" pt")
-        sb_aft.setFixedSize(64, 22)
+        sb_aft.setFixedSize(68, 24)
         sb_aft.valueChanged.connect(lambda v: self._set_para_spacing_pt(after_pt=v))
         r_sa.addWidget(sb_aft)
         sp_col.addLayout(r_sa)
         p_grid.addLayout(sp_col)
 
         g_pbox.add_layout(p_grid)
+        for spin in (*g_pbox.findChildren(QDoubleSpinBox), *g_pbox.findChildren(QSpinBox)):
+            spin.setStyleSheet(
+                "QDoubleSpinBox, QSpinBox { background: #FFFFFF; color: #252423; border: 1px solid #8A8886; "
+                "border-radius: 2px; height: 24px; min-width: 68px; }"
+            )
+        for label in g_pbox.findChildren(QLabel):
+            label.setStyleSheet("color: #252423; font-size: 11px;")
         layout.addWidget(g_pbox)
         layout.addStretch()
         return tab
@@ -3236,6 +3315,7 @@ class WinWordMainWindow(QMainWindow):
         if not self._confirm_discard_unsaved():
             return
         self.editor.clear()
+        self.apply_document_theme(self._document_style)
         for ed in self.column_editors[1:]:
             ed.clear()
         self.header_edit.clear()
@@ -3957,8 +4037,12 @@ class WinWordMainWindow(QMainWindow):
             "Integral": ("#1F4E79", "Arial", "Cambria"),
             "Ion": ("#80397B", "Candara", "Georgia"),
             "Slice": ("#D24726", "Segoe UI", "Segoe UI"),
+            "Minimalist": ("#323130", "Carlito", "Carlito"),
         }
-        accent, body_font, heading_font = palettes.get(name, palettes["Office"])
+        if name not in palettes:
+            name = "Office"
+        accent, body_font, heading_font = palettes[name]
+        self._document_style = name
 
         cursor = self.editor.textCursor()
         block = self.editor.document().begin()
@@ -3981,8 +4065,28 @@ class WinWordMainWindow(QMainWindow):
                 heading_index += 1
             block = block.next()
         self.editor.setTextCursor(cursor)
+        default_format = QTextCharFormat()
+        default_format.setFontFamily(body_font)
+        default_format.setForeground(QBrush(QColor("#252423")))
+        self.editor.setCurrentCharFormat(default_format)
         self.apply_theme_accent(accent)
 
+    def _choose_document_colors(self):
+        names = ["Office", "Facet", "Integral", "Ion", "Slice", "Minimalist"]
+        current = names.index(self._document_style) if self._document_style in names else 0
+        name, accepted = QInputDialog.getItem(
+            self, "Theme Colors", "Choose a document color theme:", names, current, False
+        )
+        if accepted:
+            self.apply_document_theme(name)
+
+    def _set_default_document_style(self):
+        QSettings("Bravin Evans", "WinWord Desktop").setValue(
+            "defaultDocumentStyle", self._document_style
+        )
+        self.status_bar.showMessage(
+            f"{self._document_style} is now the default document style.", 3000
+        )
 
     def apply_named_style(self, *args, **kwargs):
         return self.apply_style(*args, **kwargs)

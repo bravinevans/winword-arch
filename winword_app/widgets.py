@@ -35,7 +35,7 @@ def ribbon_btn(
     if large:
         if resolved_svg:
             btn.setIcon(fluent_icon(resolved_svg, "#2B579A", 22))
-            btn.setIconSize(QSize(22, 22))
+            btn.setIconSize(QSize(28, 28))
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             btn.setText(text)
         else:
@@ -44,8 +44,8 @@ def ribbon_btn(
         lines = text.split("\n")
         max_line_w = max((fm.horizontalAdvance(line) for line in lines), default=44)
         calc_w = max(62, max_line_w + 18)
-        btn.setMinimumSize(calc_w, 68)
-        btn.setMaximumHeight(74)
+        btn.setMinimumSize(max(54, calc_w), 72)
+        btn.setFixedHeight(72)
         btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         btn.setStyleSheet("""
             QToolButton {
@@ -56,8 +56,8 @@ def ribbon_btn(
                 font-size: 11px;
                 padding: 4px 6px;
             }
-            QToolButton:hover { background: #EDEBE9; border: 1px solid #D2D0CE; }
-            QToolButton:pressed, QToolButton:checked { background: #CFE4FA; border: 1px solid #2B579A; }
+            QToolButton:hover { background: #EDF4FC; border: 1px solid #D2D0CE; }
+            QToolButton:pressed, QToolButton:checked { background: #C7E0F4; border: 1px solid #2B579A; }
         """)
     else:
         if resolved_svg:
@@ -97,12 +97,16 @@ class RibbonGroup(QWidget):
         root.setContentsMargins(4, 2, 4, 2)
         root.setSpacing(2)
 
-        self.body_layout = QHBoxLayout()
+        controls_area = QWidget(self)
+        controls_area.setMinimumHeight(76)
+        self.body_layout = QHBoxLayout(controls_area)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
         self.body_layout.setSpacing(3)
-        root.addLayout(self.body_layout, 1)
+        root.addWidget(controls_area, 1)
 
-        footer = QHBoxLayout()
+        footer_row = QWidget(self)
+        footer_row.setFixedHeight(18)
+        footer = QHBoxLayout(footer_row)
         footer.setContentsMargins(2, 0, 0, 0)
         footer.setSpacing(2)
 
@@ -113,8 +117,8 @@ class RibbonGroup(QWidget):
 
         if on_launch is not None:
             launch_btn = QToolButton()
-            launch_btn.setIcon(fluent_icon("launcher", "#605E5C", 10))
-            launch_btn.setIconSize(QSize(10, 10))
+            launch_btn.setIcon(fluent_icon("launcher", "#605E5C", 14))
+            launch_btn.setIconSize(QSize(14, 14))
             launch_btn.setFixedSize(14, 14)
             launch_btn.setToolTip(f"{title} Settings")
             launch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -125,7 +129,7 @@ class RibbonGroup(QWidget):
             launch_btn.clicked.connect(on_launch)
             footer.addWidget(launch_btn)
 
-        root.addLayout(footer)
+        root.addWidget(footer_row)
 
     def add_widget(self, w: QWidget):
         self.body_layout.addWidget(w)
@@ -283,7 +287,7 @@ class VerticalRulerWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(24)
+        self.setFixedWidth(22)
         self.page_height_px = 1056
         self.margin_y_px = 48
         self.scroll_y = 0

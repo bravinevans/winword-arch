@@ -88,14 +88,14 @@ class OfficeTitleBar(QWidget):
             ("print", "Print (Ctrl+P)", "print"),
         ]:
             b = QToolButton()
-            b.setIcon(fluent_icon(svg_key, "#FFFFFF", 14))
-            b.setIconSize(QSize(14, 14))
+            b.setIcon(fluent_icon(svg_key, "#FFFFFF", 16))
+            b.setIconSize(QSize(16, 16))
             b.setToolTip(tip)
             b.setFixedSize(26, 26)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setStyleSheet("""
                 QToolButton { background: transparent; border: none; border-radius: 3px; }
-                QToolButton:hover { background-color: #1E3F72; }
+                QToolButton:hover { background-color: #3E6DB5; }
             """)
             if fn_key in callbacks:
                 b.clicked.connect(callbacks[fn_key])
@@ -111,16 +111,16 @@ class OfficeTitleBar(QWidget):
         hl.addStretch(1)
 
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("🔍  Search")
-        self.search_box.setMinimumWidth(160)
+        self.search_box.setPlaceholderText("Search (Alt+Q)")
+        self.search_box.setMinimumWidth(180)
         self.search_box.setMaximumWidth(280)
         self.search_box.setFixedHeight(26)
         self.search_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.search_box.setStyleSheet("""
             QLineEdit {
-                background-color: #DCE6F4;
+                background-color: #EBF2FA;
                 color: #252423;
-                border: 1px solid #1E3F72;
+                border: 1px solid #8BB3E8;
                 border-radius: 4px;
                 padding: 2px 12px;
                 font-size: 12px;
@@ -152,7 +152,7 @@ class OfficeTitleBar(QWidget):
         self.btn_min.setText("─")
         self.btn_min.setToolTip("Minimize")
         self.btn_min.setFixedSize(46, 40)
-        self.btn_min.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #1E3F72; }")
+        self.btn_min.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #3E6DB5; }")
         self.btn_min.clicked.connect(main_window.showMinimized)
         hl.addWidget(self.btn_min)
 
@@ -160,7 +160,7 @@ class OfficeTitleBar(QWidget):
         self.btn_max.setText("□")
         self.btn_max.setToolTip("Maximize / Restore")
         self.btn_max.setFixedSize(46, 40)
-        self.btn_max.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 13px; } QToolButton:hover { background: #1E3F72; }")
+        self.btn_max.setStyleSheet("QToolButton { background: transparent; color: #FFFFFF; border: none; font-size: 12px; } QToolButton:hover { background: #3E6DB5; }")
         self.btn_max.clicked.connect(self._toggle_maximize)
         hl.addWidget(self.btn_max)
 
