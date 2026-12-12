@@ -172,6 +172,7 @@ class MacroScriptIDEDialog(QDialog):
             "window": self.main_window,
             "editor": self.main_window.editor,
             "doc": self.main_window.editor.document(),
+            "QTextCursor": QTextCursor,
         }
         try:
             exec(self.code_ed.toPlainText(), env)
